@@ -943,6 +943,7 @@ pub struct AppState {
     pub pane_outer_borders: bool,
     pub pane_scrollbars: bool,
     pub pane_gaps: bool,
+    pub pane_equalize_on_split: bool,
     pub show_agent_labels_on_pane_borders: bool,
     pub tab_bar_right: Vec<TabBarStatusSegment>,
     pub tab_bar_right_separator: String,
@@ -1002,6 +1003,22 @@ pub struct AppState {
 impl AppState {
     pub(crate) fn mark_session_dirty(&mut self) {
         self.session_dirty = true;
+    }
+
+    /// Equalize a tab's split ratios when `pane_equalize_on_split` is on.
+    /// Call after a successful split, close, or move-insert, before reporting
+    /// the new layout; manual drags/resizes never call this.
+    pub(crate) fn equalize_pane_layout_if_enabled(&mut self, ws_idx: usize, tab_idx: usize) {
+        if !self.pane_equalize_on_split {
+            return;
+        }
+        if let Some(tab) = self
+            .workspaces
+            .get_mut(ws_idx)
+            .and_then(|ws| ws.tabs.get_mut(tab_idx))
+        {
+            tab.layout.equalize();
+        }
     }
 
     pub(crate) fn remove_alias_shadowed_by_new_pane(&mut self, pane_id: PaneId) {
@@ -1185,6 +1202,7 @@ impl AppState {
             pane_outer_borders: true,
             pane_scrollbars: true,
             pane_gaps: false,
+            pane_equalize_on_split: false,
             show_agent_labels_on_pane_borders: false,
             tab_bar_right: Vec::new(),
             tab_bar_right_separator: " ".into(),

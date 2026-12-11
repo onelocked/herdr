@@ -290,6 +290,15 @@ impl TileLayout {
         true
     }
 
+    /// Set every split node's ratio to its first child's share of the node's
+    /// leaves, so panes divide their parent's area equally by leaf count.
+    /// E.g. a same-direction chain `A|(B|C)` gets root ratio 1/3 and inner
+    /// ratio 1/2. Unconditional: callers gate automatic use (see
+    /// `pane_equalize_on_split` in `[ui]` config).
+    pub fn equalize(&mut self) {
+        equalize_node(&mut self.root);
+    }
+
     /// Set the ratio of a split node at the given path.
     pub fn set_ratio_at(&mut self, path: &[bool], ratio: f32) -> bool {
         set_ratio_at(&mut self.root, path, ratio.clamp(0.1, 0.9))
@@ -496,6 +505,28 @@ fn count_panes(node: &Node) -> usize {
     match node {
         Node::Pane(_) => 1,
         Node::Split { first, second, .. } => count_panes(first) + count_panes(second),
+    }
+}
+
+/// Recursively set each split's ratio to `leaves(first) / leaves(node)` and
+/// return the node's leaf count. Deliberately not clamped to the split-drag
+/// range: with many leaves the equal share can be below it.
+fn equalize_node(node: &mut Node) -> usize {
+    match node {
+        Node::Pane(_) => 1,
+        Node::Split {
+            ratio,
+            first,
+            second,
+            ..
+        } => {
+            let first_leaves = equalize_node(first);
+            let total = first_leaves + equalize_node(second);
+            if total > 0 {
+                *ratio = first_leaves as f32 / total as f32;
+            }
+            total
+        }
     }
 }
 
@@ -1329,6 +1360,61 @@ mod tests {
         assert_eq!(layout.focused(), pane(4));
         assert!(layout.close_focused());
         assert_eq!(layout.focused(), pane(2));
+    }
+
+    #[test]
+    fn equalize_makes_three_same_direction_panes_equal_thirds() {
+        let (mut layout, root) = TileLayout::new();
+        let second = layout
+            .split_pane(root, Direction::Horizontal, 0.5)
+            .unwrap();
+        layout.split_pane(second, Direction::Horizontal, 0.5).unwrap();
+
+        layout.equalize();
+
+        let splits = split_snapshot(&layout);
+        assert_eq!(splits.len(), 2);
+        assert!((splits[0].1 - 1.0 / 3.0).abs() < f32::EPSILON);
+        assert!((splits[1].1 - 0.5).abs() < f32::EPSILON);
+        let widths: Vec<u16> = pane_rects(&layout).iter().map(|(_, rect)| rect.width).collect();
+        assert_eq!(widths, [33, 34, 33]);
+    }
+
+    #[test]
+    fn equalize_mixed_direction_tree_by_leaf_count() {
+        let mut layout = sample_layout();
+
+        layout.equalize();
+
+        let splits = split_snapshot(&layout);
+        assert_eq!(splits.len(), 3);
+        // Root H: pane(1) vs 3 leaves; inner V: pane(2) vs 2 leaves; inner H: 1 vs 1.
+        assert!((splits[0].1 - 0.25).abs() < f32::EPSILON);
+        assert!((splits[1].1 - 1.0 / 3.0).abs() < f32::EPSILON);
+        assert!((splits[2].1 - 0.5).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn close_then_equalize_rebalances_remaining_panes() {
+        let (mut layout, root) = TileLayout::new();
+        let second = layout
+            .split_pane(root, Direction::Horizontal, 0.5)
+            .unwrap();
+        let third = layout
+            .split_pane(second, Direction::Horizontal, 0.5)
+            .unwrap();
+        let fourth = layout
+            .split_pane(third, Direction::Horizontal, 0.5)
+            .unwrap();
+
+        assert!(layout.close_pane(fourth));
+        layout.equalize();
+
+        assert_eq!(layout.pane_ids(), [root, second, third]);
+        let splits = split_snapshot(&layout);
+        assert_eq!(splits.len(), 2);
+        assert!((splits[0].1 - 1.0 / 3.0).abs() < f32::EPSILON);
+        assert!((splits[1].1 - 0.5).abs() < f32::EPSILON);
     }
 
     #[test]

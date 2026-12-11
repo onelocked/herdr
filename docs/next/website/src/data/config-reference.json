@@ -994,6 +994,12 @@
           "description": "Keep split panes visually separated instead of sharing divider borders."
         },
         {
+          "key": "ui.pane_equalize_on_split",
+          "type": "boolean",
+          "default": "false",
+          "description": "Equalize split ratios by leaf count after a pane split or close, instead of halving the split pane each time. Manual border drags and resizes keep their ratios until the next split or close."
+        },
+        {
           "key": "ui.show_agent_labels_on_pane_borders",
           "type": "boolean",
           "default": "false",

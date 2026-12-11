@@ -2095,6 +2095,10 @@ impl AppState {
         self.pane_id_aliases.retain(|_, alias| *alias != pane_id);
         self.public_pane_id_aliases
             .retain(|_, alias| *alias != pane_id);
+        let layout_tab_idx = self
+            .workspaces[ws_idx]
+            .find_tab_index_for_pane(pane_id)
+            .filter(|tab_idx| self.workspaces[ws_idx].tabs[*tab_idx].layout.pane_count() > 1);
         let should_close_workspace = {
             let ws = &mut self.workspaces[ws_idx];
             ws.remove_pane(pane_id)
@@ -2137,6 +2141,9 @@ impl AppState {
                 }
             }
         } else {
+            if let Some(tab_idx) = layout_tab_idx {
+                self.equalize_pane_layout_if_enabled(ws_idx, tab_idx);
+            }
             self.remove_unattached_terminal_ids(pane_terminal_id);
         }
     }

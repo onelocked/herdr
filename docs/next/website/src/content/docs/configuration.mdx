@@ -313,6 +313,13 @@ The sidebar is the main Herdr dashboard. Search `ui.` in the [Config reference](
 
 `ui.pane_borders` accepts `"auto"` (the default, borders only for split panes), `"always"` (also frame a single pane), or `"off"`. A single-pane frame requires `ui.pane_outer_borders = true`, because all its edges are outer edges. Existing boolean values remain valid: `true` means `"auto"` and `false` means `"off"`.
 
+Set `ui.pane_equalize_on_split = true` to equalize split panes by leaf count after every split and close — three panes in a row become thirds instead of 50/25/25. The default is `false`, which keeps the halving behavior. Manual border drags and keyboard resizes keep your ratios until the next split or close equalizes them again.
+
+```toml
+[ui]
+pane_equalize_on_split = true
+```
+
 Set `tab_bar_position = "bottom"` under `[ui]` to place the desktop tab row below the terminal panes. Prefix, Navigate, Copy, and Resize mode bars temporarily replace the bottom tab row while active. The default is `"top"`.
 
 Configure an ordered tmux-style status area at the right edge of the tab row:

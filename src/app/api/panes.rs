@@ -111,6 +111,8 @@ impl App {
             Some(Err(err)) => return encode_error(id, "pane_split_failed", err.to_string()),
             None => return encode_error(id, "pane_not_found", "pane not found"),
         };
+        self.state
+            .equalize_pane_layout_if_enabled(ws_idx, target_tab_idx);
         if let Some(pane) = self.state.workspaces[ws_idx].pane_state_mut(new_pane.pane_id) {
             pane.right_click_passthrough = matches!(
                 params.right_click,
@@ -1144,7 +1146,12 @@ impl App {
         };
         let source_removed_tab_id = taken.removed_tab_idx.map(|_| previous_tab_id.clone());
         let source_workspace_empty = taken.workspace_empty;
+        let source_tab_remains = taken.removed_tab_idx.is_none();
         let moved = taken.moved;
+        if source_tab_remains {
+            self.state
+                .equalize_pane_layout_if_enabled(source_ws_idx, source_tab_idx);
+        }
         let cross_workspace = match &resolved {
             ResolvedPaneMoveDestination::ExistingTab {
                 cross_workspace, ..
@@ -1221,6 +1228,8 @@ impl App {
                         );
                     }
                 };
+                self.state
+                    .equalize_pane_layout_if_enabled(target_ws_idx, target_tab_idx);
                 (target_ws_idx, target_tab_idx, moved_pane_id)
             }
             ResolvedPaneMoveDestination::NewTab {
@@ -2014,6 +2023,10 @@ impl App {
                 },
             });
         } else {
+            if let Some((layout_ws_idx, layout_tab_idx)) = layout_update_target {
+                self.state
+                    .equalize_pane_layout_if_enabled(layout_ws_idx, layout_tab_idx);
+            }
             self.state.remove_unattached_terminal_ids(terminal_id);
             self.shutdown_detached_terminal_runtimes();
             self.schedule_session_save();

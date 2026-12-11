@@ -155,6 +155,8 @@ impl App {
                 )
             }
         };
+        self.state
+            .equalize_pane_layout_if_enabled(ws_idx, tab_idx);
         if params.focus || placement == PluginPanePlacement::Zoomed {
             self.state.switch_workspace_tab(ws_idx, tab_idx);
             self.state
