@@ -82,10 +82,13 @@ impl App {
                     ratio: params.ratio.unwrap_or(0.5),
                 })
         };
-        let split_cwd = params.cwd.map(std::path::PathBuf::from).or_else(|| {
-            let follow_cwd = self.launch_cwd_for_pane_in_workspace(ws_idx, target_pane_id);
-            Some(self.resolve_new_terminal_cwd(follow_cwd))
-        });
+        let split_cwd = match params.cwd {
+            Some(cwd) => std::path::PathBuf::from(cwd),
+            None => {
+                let follow_cwd = self.launch_cwd_for_pane_in_workspace(ws_idx, target_pane_id);
+                self.resolve_new_terminal_cwd(follow_cwd)
+            }
+        };
         let default_shell = self.state.default_shell.clone();
         let scrollback_limit_bytes = self.state.pane_scrollback_limit_bytes;
         let host_terminal_theme = self.state.host_terminal_theme;
@@ -96,12 +99,10 @@ impl App {
         };
         let shell_config = crate::pane::PaneShellConfig::new(&default_shell, self.state.shell_mode);
         let (target_tab_idx, new_pane) = if opens_new_tab {
-            let cwd = split_cwd
-                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| "/".into()));
             match ws.create_tab(
                 rows,
                 cols,
-                cwd,
+                split_cwd,
                 scrollback_limit_bytes,
                 host_terminal_theme,
                 host_terminal_appearance,
@@ -109,7 +110,9 @@ impl App {
                 extra_env,
             ) {
                 Ok((tab_idx, terminal, runtime)) => {
-                    let pane_id = ws.tabs[tab_idx].root_pane;
+                    let Some(pane_id) = ws.tabs.get(tab_idx).map(|tab| tab.root_pane) else {
+                        return encode_error(id, "pane_split_failed", "created tab disappeared");
+                    };
                     (
                         tab_idx,
                         crate::workspace::NewPane {
@@ -129,7 +132,7 @@ impl App {
                     ratio,
                     rows,
                     cols,
-                    split_cwd,
+                    Some(split_cwd),
                     scrollback_limit_bytes,
                     host_terminal_theme,
                     host_terminal_appearance,
@@ -142,7 +145,7 @@ impl App {
                     direction,
                     rows,
                     cols,
-                    split_cwd,
+                    Some(split_cwd),
                     scrollback_limit_bytes,
                     host_terminal_theme,
                     host_terminal_appearance,
@@ -189,7 +192,9 @@ impl App {
             .terminals
             .insert(new_pane.terminal.id.clone(), new_pane.terminal);
         self.schedule_session_save();
-        let pane = self.pane_info(ws_idx, new_pane.pane_id).unwrap();
+        let Some(pane) = self.pane_info(ws_idx, new_pane.pane_id) else {
+            return encode_error(id, "pane_split_failed", "pane disappeared");
+        };
         if opens_new_tab {
             self.emit_tab_created_events(ws_idx, target_tab_idx);
         } else {
@@ -1164,7 +1169,7 @@ impl App {
                     tab_id: target_tab_id,
                     target_pane_id,
                     split,
-                    ratio: ratio.unwrap_or(0.5),
+                    ratio,
                     cross_workspace: source_ws_idx != target_ws_idx,
                 }
             }
@@ -1208,10 +1213,6 @@ impl App {
         let source_workspace_empty = taken.workspace_empty;
         let source_tab_remains = taken.removed_tab_idx.is_none();
         let moved = taken.moved;
-        if source_tab_remains {
-            self.state
-                .equalize_pane_layout_if_enabled(source_ws_idx, source_tab_idx);
-        }
         let cross_workspace = match &resolved {
             ResolvedPaneMoveDestination::ExistingTab {
                 cross_workspace, ..
@@ -1275,7 +1276,7 @@ impl App {
                         target_pane_id,
                         moved,
                         direction,
-                        ratio,
+                        ratio.unwrap_or(0.5),
                         focus,
                     ) {
                     Ok(pane_id) => pane_id,
@@ -1288,8 +1289,10 @@ impl App {
                         );
                     }
                 };
-                self.state
-                    .equalize_pane_layout_if_enabled(target_ws_idx, target_tab_idx);
+                if ratio.is_none() {
+                    self.state
+                        .equalize_pane_layout_if_enabled(target_ws_idx, target_tab_idx);
+                }
                 (target_ws_idx, target_tab_idx, moved_pane_id)
             }
             ResolvedPaneMoveDestination::NewTab {
@@ -1336,6 +1339,17 @@ impl App {
                 (target_ws_idx, 0, moved_pane_id)
             }
         };
+
+        // Equalize the source tab only once the move has succeeded, so a
+        // failed move recovered into the source tab keeps its ratios.
+        // Re-derive the indices: workspace removal above may have shifted
+        // them.
+        if source_tab_remains {
+            if let Some((source_ws_idx, source_tab_idx)) = self.parse_tab_id(&previous_tab_id) {
+                self.state
+                    .equalize_pane_layout_if_enabled(source_ws_idx, source_tab_idx);
+            }
+        }
 
         if focus || self.state.active.is_none() {
             self.state
@@ -2298,7 +2312,7 @@ enum ResolvedPaneMoveDestination {
         tab_id: String,
         target_pane_id: PaneId,
         split: crate::api::schema::SplitDirection,
-        ratio: f32,
+        ratio: Option<f32>,
         cross_workspace: bool,
     },
     NewTab {

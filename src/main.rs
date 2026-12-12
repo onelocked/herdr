@@ -310,11 +310,15 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 
 # Equalize split panes by leaf count after a close or move. Splits always
 # equalize up to three panes; a fourth stacks under its target and further
-# splits open a new tab. Manual resizes are kept until the next split/close.
+# splits open a new tab. Manual resizes are kept until the next split;
+# closes and moves equalize only with this on (a four-to-three close always
+# flattens to three equal columns).
 # pane_equalize_on_split = false
 
 # Border color for unfocused panes, overriding the theme's muted color.
-# Accepts hex (#362d40), named colors, or rgb(r,g,b).
+# Accepts hex (#362d40, #rgb shorthand), named colors, rgb(r,g,b), or a
+# reset alias (reset/default/none/transparent). Unset or unrecognized uses
+# the theme's muted color.
 # inactive_pane_border_color = "#362d40"
 
 # Show detected/reported agent labels in split pane borders when no manual pane name is set.

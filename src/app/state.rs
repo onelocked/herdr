@@ -943,6 +943,8 @@ pub struct AppState {
     pub pane_outer_borders: bool,
     pub pane_scrollbars: bool,
     pub pane_gaps: bool,
+    /// Gate for equalizing after pane close/move. Splits equalize on their
+    /// own (see `equalize_pane_layout_if_enabled`).
     pub pane_equalize_on_split: bool,
     /// Border color for unfocused panes from `[ui] inactive_pane_border_color`;
     /// `None` falls back to the theme's muted overlay color.

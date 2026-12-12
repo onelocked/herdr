@@ -232,6 +232,7 @@ impl HeadlessServer {
                 | Method::PaneEditScrollback(_)
                 | Method::PaneMove(_)
                 | Method::PaneSplit(_)
+                | Method::PluginPaneOpen(_)
                 | Method::TabClose(_)
                 | Method::TabCreate(_)
                 | Method::WorkspaceClose(_)
@@ -854,9 +855,11 @@ impl HeadlessServer {
             api::schema::Method::TabCreate(params) => params.focus,
             // A focused split normally stays in its tab (target unchanged, so
             // `target_changed` below stays false); when it overflows into a
-            // new tab, shell clients must follow the moved focus like they do
-            // for a focused tab create.
+            // new tab — or when a focused split targets a non-default
+            // tab/workspace, moving the default — shell clients must follow
+            // the moved focus like they do for a focused tab create.
             api::schema::Method::PaneSplit(params) => params.focus,
+            api::schema::Method::PluginPaneOpen(params) => params.focus,
             _ => false,
         };
         let inspect_pane_move = matches!(

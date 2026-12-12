@@ -981,10 +981,14 @@ pub struct UiConfig {
     /// Equalize split ratios by leaf count after a pane close or move.
     /// Pane splits always equalize up to three panes (a fourth stacks under
     /// its target; further splits open a new tab). Manual border drags and
-    /// resizes keep their ratios until the next split or close. Default: false.
+    /// resizes keep their ratios until the next split; closes and moves
+    /// equalize only with this on (a four-to-three close always flattens to
+    /// three equal columns). Default: false.
     pub pane_equalize_on_split: bool,
-    /// Border color for unfocused panes. Accepts hex (#362d40), named
-    /// colors, or RGB like `accent`. Unset uses the theme's muted color.
+    /// Border color for unfocused panes. Accepts hex (#362d40, #rgb
+    /// shorthand), named colors, rgb(r,g,b) like `accent`, or a reset alias
+    /// (reset/default/none/transparent). Unset or unrecognized uses the
+    /// theme's muted color.
     pub inactive_pane_border_color: Option<String>,
     /// Show agent labels in split pane borders when no manual pane label is set. Default: false.
     pub show_agent_labels_on_pane_borders: bool,

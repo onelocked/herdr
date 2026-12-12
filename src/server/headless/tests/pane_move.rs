@@ -308,3 +308,66 @@ async fn public_pane_split_into_new_tab_focuses_shell_client_on_it() {
     let _surface = recv_pane_surface(&render_rx, "overflow split surface");
     shutdown_test_runtimes(&mut server);
 }
+
+#[tokio::test]
+async fn public_pane_split_into_new_tab_without_focus_preserves_client_view() {
+    let mut server = test_headless_server();
+    let mut workspace = crate::workspace::Workspace::test_new("split-overflow-unfocused");
+    // Fill the only tab to the four-pane cap with layout-only test splits.
+    workspace.test_split(ratatui::layout::Direction::Horizontal);
+    workspace.test_split(ratatui::layout::Direction::Horizontal);
+    workspace.test_split(ratatui::layout::Direction::Horizontal);
+    server.app.state.workspaces = vec![workspace];
+    server.app.state.ensure_test_terminals();
+    server.app.state.active = Some(0);
+    server.app.state.selected = 0;
+    server.app.state.mode = crate::app::Mode::Terminal;
+
+    let target = server.app.state.workspaces[0].tabs[0].root_pane;
+    let target_id = server.app.public_pane_id(0, target).unwrap();
+    let first_tab_id = server.app.public_tab_id(0, 0).unwrap();
+
+    let (_control_rx, _render_rx) = connect_test_shell(&mut server, 9, 80, 23);
+    let location_before = server.clients[&9].shell_location.clone();
+    let revision_before = server.clients[&9].shell_projection_revision;
+
+    // An unfocused public split on a full tab still overflows into a new
+    // tab, but must not relocate shell clients.
+    let (respond_to, response_rx) = std::sync::mpsc::channel();
+    server.handle_api_request_with_shutdown_check(crate::api::ApiRequestMessage {
+        request: crate::api::schema::Request {
+            id: "split-overflow-unfocused".into(),
+            method: crate::api::schema::Method::PaneSplit(crate::api::schema::PaneSplitParams {
+                workspace_id: None,
+                target_pane_id: Some(target_id),
+                direction: crate::api::schema::SplitDirection::Right,
+                ratio: None,
+                cwd: None,
+                focus: false,
+                right_click: Default::default(),
+                env: Default::default(),
+            }),
+        },
+        respond_to,
+        response_write_complete: None,
+    });
+    let response = response_rx.recv().expect("split response");
+    let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+    let ResponseResult::PaneInfo { pane } = success.result else {
+        panic!("expected pane info response");
+    };
+
+    assert_eq!(server.app.state.workspaces[0].tabs.len(), 2);
+    assert_ne!(pane.tab_id, first_tab_id);
+    assert!(!pane.focused);
+    assert_eq!(server.clients[&9].shell_location, location_before);
+    assert_eq!(
+        server.clients[&9].shell_projection_revision,
+        revision_before
+    );
+    assert_eq!(
+        server.shell_tab_id_for_client(9).as_deref(),
+        Some(first_tab_id.as_str())
+    );
+    shutdown_test_runtimes(&mut server);
+}

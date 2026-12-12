@@ -115,6 +115,23 @@ impl App {
             crate::api::schema::SplitDirection::Right => Direction::Horizontal,
             crate::api::schema::SplitDirection::Down => Direction::Vertical,
         };
+        // Mirror the public split spawn policy for non-zoomed placements:
+        // a fourth pane stacks under its target, and splits beyond that
+        // open a new tab instead of growing the tab past four panes.
+        let pane_count_before = self.state.workspaces.get(ws_idx).and_then(|ws| {
+            let tab_idx = ws.find_tab_index_for_pane(target_pane)?;
+            ws.tabs.get(tab_idx).map(|tab| tab.layout.pane_count())
+        });
+        let opens_new_tab = placement != PluginPanePlacement::Zoomed
+            && pane_count_before.is_some_and(|count| count >= 4);
+        let direction = if placement != PluginPanePlacement::Zoomed
+            && pane_count_before == Some(3)
+            && direction == Direction::Horizontal
+        {
+            Direction::Vertical
+        } else {
+            direction
+        };
         let new_pane_placement = if placement == PluginPanePlacement::Zoomed {
             crate::ui::NewPanePlacement::ZoomedOverlay
         } else {
@@ -125,38 +142,82 @@ impl App {
                 ratio: 0.5,
             }
         };
-        let (rows, cols) = self.state.new_pane_size(new_pane_placement);
+        let (rows, cols) = if opens_new_tab {
+            self.state.new_pane_size(crate::ui::NewPanePlacement::Alone)
+        } else {
+            self.state.new_pane_size(new_pane_placement)
+        };
         let previous_focus = self.state.current_pane_focus_target();
         let host_terminal_appearance = self.pane_host_terminal_appearance();
         let Some(ws) = self.state.workspaces.get_mut(ws_idx) else {
             return encode_error(id, "workspace_not_found", "workspace not found");
         };
-        let result = ws.split_pane_argv_command(
-            target_pane,
-            direction,
-            rows,
-            cols,
-            Some(cwd),
-            &pane.command,
-            extra_env,
-            self.state.pane_scrollback_limit_bytes,
-            self.state.host_terminal_theme,
-            host_terminal_appearance,
-            params.focus || placement == PluginPanePlacement::Zoomed,
-        );
-        let (tab_idx, new_pane) = match result {
-            Some(Ok(result)) => result,
-            Some(Err(err)) => return encode_error(id, "plugin_pane_open_failed", err.to_string()),
-            None => {
-                return encode_error(
-                    id,
-                    "pane_not_found",
-                    format!("pane {target_pane_id} not found"),
-                )
+        let (tab_idx, new_pane, created_tab_idx) = if opens_new_tab {
+            match ws.create_tab_argv_command(
+                rows,
+                cols,
+                cwd,
+                &pane.command,
+                extra_env,
+                self.state.pane_scrollback_limit_bytes,
+                self.state.host_terminal_theme,
+                host_terminal_appearance,
+            ) {
+                Ok((tab_idx, terminal, runtime)) => {
+                    let Some(pane_id) = ws.tabs.get(tab_idx).map(|tab| tab.root_pane) else {
+                        return encode_error(
+                            id,
+                            "plugin_pane_open_failed",
+                            "created tab disappeared",
+                        );
+                    };
+                    (
+                        tab_idx,
+                        crate::workspace::NewPane {
+                            pane_id,
+                            terminal,
+                            runtime,
+                        },
+                        Some(tab_idx),
+                    )
+                }
+                Err(err) => return encode_error(id, "plugin_pane_open_failed", err.to_string()),
+            }
+        } else {
+            match ws.split_pane_argv_command(
+                target_pane,
+                direction,
+                rows,
+                cols,
+                Some(cwd),
+                &pane.command,
+                extra_env,
+                self.state.pane_scrollback_limit_bytes,
+                self.state.host_terminal_theme,
+                host_terminal_appearance,
+                params.focus || placement == PluginPanePlacement::Zoomed,
+            ) {
+                Some(Ok((tab_idx, new_pane))) => (tab_idx, new_pane, None),
+                Some(Err(err)) => {
+                    return encode_error(id, "plugin_pane_open_failed", err.to_string())
+                }
+                None => {
+                    return encode_error(
+                        id,
+                        "pane_not_found",
+                        format!("pane {target_pane_id} not found"),
+                    )
+                }
             }
         };
-        self.state
-            .equalize_pane_layout_if_enabled(ws_idx, tab_idx);
+        // A stacked fourth pane must leave existing ratios untouched, and a
+        // fresh tab has nothing to equalize.
+        if !opens_new_tab
+            && !(placement != PluginPanePlacement::Zoomed && pane_count_before == Some(3))
+        {
+            self.state
+                .equalize_pane_layout_if_enabled(ws_idx, tab_idx);
+        }
         if params.focus || placement == PluginPanePlacement::Zoomed {
             self.state.switch_workspace_tab(ws_idx, tab_idx);
             self.state
@@ -176,7 +237,7 @@ impl App {
         self.finish_plugin_pane_open(
             id,
             ws_idx,
-            None,
+            created_tab_idx,
             Some(tab_idx),
             new_pane,
             plugin.plugin_id.clone(),

@@ -218,6 +218,15 @@ fn agent_panel_sort_from_config(
     }
 }
 
+/// Resolve the optional `[ui] inactive_pane_border_color` setting. Unset or
+/// unrecognized values yield `None`, which falls back to the theme color at
+/// render time.
+fn inactive_border_color_from_config(
+    value: &Option<String>,
+) -> Option<ratatui::style::Color> {
+    value.as_deref().and_then(crate::config::parse_color_opt)
+}
+
 /// Parse the configured agent name list into a deduplicated set of `Agent`
 /// values. Unknown agent names are silently dropped so a typo cannot disable
 /// other valid entries.
@@ -553,11 +562,9 @@ impl App {
             pane_scrollbars: config.ui.pane_scrollbars,
             pane_gaps: config.ui.pane_gaps,
             pane_equalize_on_split: config.ui.pane_equalize_on_split,
-            inactive_pane_border_color: config
-                .ui
-                .inactive_pane_border_color
-                .as_deref()
-                .map(crate::config::parse_color),
+            inactive_pane_border_color: inactive_border_color_from_config(
+                &config.ui.inactive_pane_border_color,
+            ),
             show_agent_labels_on_pane_borders: config.ui.show_agent_labels_on_pane_borders,
             tab_bar_right: Vec::new(),
             tab_bar_right_separator: String::new(),
@@ -923,6 +930,13 @@ impl App {
                 diagnostics.extend(crate::config::window_title_diagnostics(
                     &config.ui.window_title,
                 ));
+                if let Some(raw) = config.ui.inactive_pane_border_color.as_deref() {
+                    if crate::config::parse_color_opt(raw).is_none() {
+                        diagnostics.push(format!(
+                            "unrecognized inactive pane border color: ui.inactive_pane_border_color = {raw:?}; expected hex (#rrggbb), a named color, rgb(r,g,b), or a reset alias; using theme color"
+                        ));
+                    }
+                }
 
                 self.loaded_host_cursor = config.ui.host_cursor;
                 self.state.confirm_close = config.ui.confirm_close;
@@ -931,11 +945,9 @@ impl App {
                 self.state.pane_scrollbars = config.ui.pane_scrollbars;
                 self.state.pane_gaps = config.ui.pane_gaps;
                 self.state.pane_equalize_on_split = config.ui.pane_equalize_on_split;
-                self.state.inactive_pane_border_color = config
-                    .ui
-                    .inactive_pane_border_color
-                    .as_deref()
-                    .map(crate::config::parse_color);
+                self.state.inactive_pane_border_color = inactive_border_color_from_config(
+                    &config.ui.inactive_pane_border_color,
+                );
                 self.state.show_agent_labels_on_pane_borders =
                     config.ui.show_agent_labels_on_pane_borders;
                 self.configure_tab_bar_status(
@@ -2865,6 +2877,18 @@ mod tests {
         let _guard = config_env_lock().lock().unwrap();
         let original_shell = std::env::var_os("SHELL");
         std::env::set_var("SHELL", exiting_test_command());
+        // Restore on drop too: a panicking assert must not leak SHELL into
+        // later tests.
+        struct ShellRestore(Option<std::ffi::OsString>);
+        impl Drop for ShellRestore {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(value) => std::env::set_var("SHELL", value),
+                    None => std::env::remove_var("SHELL"),
+                }
+            }
+        }
+        let _shell_restore = ShellRestore(original_shell.clone());
 
         let mut app = test_app();
         let workspace = Workspace::test_new("api-pane-split-spawn-policy");
@@ -2969,10 +2993,54 @@ mod tests {
         for (_terminal_id, runtime) in runtimes {
             runtime.shutdown();
         }
-        match original_shell {
-            Some(value) => std::env::set_var("SHELL", value),
-            None => std::env::remove_var("SHELL"),
-        }
+    }
+
+    #[tokio::test]
+    async fn equalize_pane_layout_if_enabled_respects_config_gate() {
+        let mut app = test_app();
+        let workspace = Workspace::test_new("equalize-gate");
+        app.state.workspaces = vec![workspace];
+        app.state.workspaces[0].tabs[0].layout = crate::layout::TileLayout::from_saved(
+            crate::layout::Node::Split {
+                direction: ratatui::layout::Direction::Horizontal,
+                ratio: 0.3,
+                first: Box::new(crate::layout::Node::Pane(
+                    crate::layout::PaneId::from_raw(91),
+                )),
+                second: Box::new(crate::layout::Node::Split {
+                    direction: ratatui::layout::Direction::Vertical,
+                    ratio: 0.6,
+                    first: Box::new(crate::layout::Node::Pane(
+                        crate::layout::PaneId::from_raw(92),
+                    )),
+                    second: Box::new(crate::layout::Node::Pane(
+                        crate::layout::PaneId::from_raw(93),
+                    )),
+                }),
+            },
+            crate::layout::PaneId::from_raw(91),
+        );
+        let widths = |app: &App| -> Vec<u16> {
+            app.state.workspaces[0].tabs[0]
+                .layout
+                .panes(ratatui::layout::Rect::new(0, 0, 99, 20))
+                .iter()
+                .map(|info| info.rect.width)
+                .collect()
+        };
+
+        app.state.pane_equalize_on_split = false;
+        assert_eq!(widths(&app), [30, 69, 69]);
+        app.state.equalize_pane_layout_if_enabled(0, 0);
+        assert_eq!(widths(&app), [30, 69, 69], "gate off: ratios unchanged");
+
+        app.state.pane_equalize_on_split = true;
+        app.state.equalize_pane_layout_if_enabled(0, 0);
+        assert_eq!(widths(&app), [33, 66, 66]);
+
+        // Out-of-range indices are a no-op, not a panic.
+        app.state.equalize_pane_layout_if_enabled(9, 0);
+        app.state.equalize_pane_layout_if_enabled(0, 9);
     }
 
     #[tokio::test]

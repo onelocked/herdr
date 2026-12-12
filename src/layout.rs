@@ -193,7 +193,8 @@ impl TileLayout {
 
     /// Insert an existing pane id next to a target pane without allocating a new
     /// pane or spawning a terminal runtime. When `focus` is false, focus and its
-    /// history are left untouched.
+    /// history are left untouched. Applies no equalize/stack policy itself;
+    /// callers re-equalize after insertion where their policy requires it.
     pub fn insert_pane_near(
         &mut self,
         target: PaneId,
@@ -222,12 +223,16 @@ impl TileLayout {
     /// Close the focused pane, returning focus to the pane it came from when
     /// that pane is still open. Returns false if it's the last pane.
     pub fn close_focused(&mut self) -> bool {
-        let pane_count_before = self.pane_count();
+        self.close_focused_inner(true)
+    }
+
+    fn close_focused_inner(&mut self, flatten_on_close: bool) -> bool {
+        let ids = self.pane_ids();
+        let pane_count_before = ids.len();
         if pane_count_before <= 1 {
             return false;
         }
         let target = self.focus;
-        let ids = self.pane_ids();
         let pos = ids.iter().position(|id| *id == target).unwrap();
         let ordered = if pos + 1 < ids.len() {
             ids[pos + 1]
@@ -244,7 +249,7 @@ impl TileLayout {
             self.root = new_root;
             self.focus = new_focus;
             self.prev_focus = None;
-            if pane_count_before == 4 {
+            if flatten_on_close && pane_count_before == 4 {
                 self.flatten_to_equal_columns();
             }
             true
@@ -254,13 +259,28 @@ impl TileLayout {
     }
 
     /// Close any pane. Focus and its history are left alone unless the closed
-    /// pane is the focused one.
+    /// pane is the focused one. Closing down from four panes to three
+    /// rebuilds the survivors as three equal columns (see
+    /// `flatten_to_equal_columns`); internal removals that must restore the
+    /// exact prior tree use [`Self::close_pane_for_rollback`] instead.
     pub fn close_pane(&mut self, id: PaneId) -> bool {
-        let pane_count_before = self.pane_count();
+        self.close_pane_inner(id, true)
+    }
+
+    /// Like [`Self::close_pane`], but without the four-to-three flatten:
+    /// used to roll back a failed split and to detach a pane for a move, so
+    /// recovery reinserts into the original geometry.
+    pub(crate) fn close_pane_for_rollback(&mut self, id: PaneId) -> bool {
+        self.close_pane_inner(id, false)
+    }
+
+    fn close_pane_inner(&mut self, id: PaneId, flatten_on_close: bool) -> bool {
         if self.focus == id {
-            return self.close_focused();
+            return self.close_focused_inner(flatten_on_close);
         }
-        if pane_count_before <= 1 || !self.pane_ids().contains(&id) {
+        let ids = self.pane_ids();
+        let pane_count_before = ids.len();
+        if pane_count_before <= 1 || !ids.contains(&id) {
             return false;
         }
         let placeholder = PaneId::from_raw(0);
@@ -272,7 +292,7 @@ impl TileLayout {
         if self.prev_focus == Some(id) {
             self.prev_focus = None;
         }
-        if pane_count_before == 4 {
+        if flatten_on_close && pane_count_before == 4 {
             self.flatten_to_equal_columns();
         }
         true
@@ -325,6 +345,8 @@ impl TileLayout {
         for id in head.iter().rev() {
             root = Node::Split {
                 direction: Direction::Horizontal,
+                // Placeholder ratio: `equalize()` below overwrites every
+                // split ratio in the rebuilt tree.
                 ratio: 0.5,
                 first: Box::new(Node::Pane(*id)),
                 second: Box::new(root),
@@ -557,9 +579,9 @@ fn equalize_node(node: &mut Node) -> usize {
         } => {
             let first_leaves = equalize_node(first);
             let total = first_leaves + equalize_node(second);
-            if total > 0 {
-                *ratio = first_leaves as f32 / total as f32;
-            }
+            // A well-formed split always has at least two leaves.
+            debug_assert!(total > 0);
+            *ratio = first_leaves as f32 / total as f32;
             total
         }
     }
@@ -1524,6 +1546,77 @@ mod tests {
         assert_eq!(layout.pane_ids(), [first, third]);
     }
 
+    fn hand_sized_three_pane_layout() -> TileLayout {
+        TileLayout::from_saved(
+            Node::Split {
+                direction: Direction::Horizontal,
+                ratio: 0.3,
+                first: Box::new(Node::Pane(pane(1))),
+                second: Box::new(Node::Split {
+                    direction: Direction::Vertical,
+                    ratio: 0.6,
+                    first: Box::new(Node::Pane(pane(2))),
+                    second: Box::new(Node::Pane(pane(3))),
+                }),
+            },
+            pane(2),
+        )
+    }
+
+    #[test]
+    fn rollback_close_from_four_to_three_preserves_ratios() {
+        // The exact shape a failed split rolls back: three panes with
+        // hand-set ratios, split to four, then the new pane removed through
+        // the rollback path. Ratios must come back unchanged; the public
+        // close path would flatten instead.
+        let mut layout = hand_sized_three_pane_layout();
+
+        let new_id = layout
+            .split_pane(layout.focused(), Direction::Horizontal, 0.5)
+            .expect("target exists");
+        assert!(layout.close_pane_for_rollback(new_id));
+
+        assert_eq!(layout.pane_ids(), [pane(1), pane(2), pane(3)]);
+        let splits = split_snapshot(&layout);
+        assert_eq!(splits.len(), 2);
+        assert_eq!(splits[0].0, Direction::Horizontal);
+        assert!((splits[0].1 - 0.3).abs() < f32::EPSILON);
+        assert_eq!(splits[1].0, Direction::Vertical);
+        assert!((splits[1].1 - 0.6).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn public_close_from_four_to_three_flattens_instead_of_preserving_ratios() {
+        // Contrast case for the rollback test above: the same 3 -> 4 split
+        // closed through the public path flattens to three equal columns.
+        let mut layout = hand_sized_three_pane_layout();
+
+        let new_id = layout
+            .split_pane(layout.focused(), Direction::Horizontal, 0.5)
+            .expect("target exists");
+        assert!(layout.close_pane(new_id));
+
+        assert_eq!(layout.pane_ids(), [pane(1), pane(2), pane(3)]);
+        let splits = split_snapshot(&layout);
+        assert_eq!(splits.len(), 2);
+        assert!(splits.iter().all(|(dir, _)| *dir == Direction::Horizontal));
+        assert!((splits[0].1 - 1.0 / 3.0).abs() < f32::EPSILON);
+        assert!((splits[1].1 - 0.5).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn closing_stacked_fourth_pane_flattens_to_three_equal_columns() {
+        let (mut layout, first, second, third, fourth) = stacked_four_layout();
+
+        assert!(layout.close_pane(fourth));
+
+        assert_eq!(layout.pane_ids(), [first, second, third]);
+        let rects = pane_rects(&layout);
+        let widths: Vec<u16> = rects.iter().map(|(_, rect)| rect.width).collect();
+        assert_eq!(widths, [33, 34, 33]);
+        assert!(rects.iter().all(|(_, rect)| rect.height == 40));
+    }
+
     #[test]
     fn failed_split_rollback_preserves_focus_history() {
         let mut layout = sample_layout();
@@ -1532,7 +1625,7 @@ mod tests {
         let new_id = layout
             .split_pane(layout.focused(), Direction::Horizontal, 0.5)
             .expect("target exists");
-        assert!(layout.close_pane(new_id));
+        assert!(layout.close_pane_for_rollback(new_id));
 
         assert_eq!(layout.focused(), pane(4));
         assert!(layout.close_focused());

@@ -150,14 +150,15 @@ pub struct ModeThemeColors {
     pub peach: Option<String>,
 }
 
-/// Parse a color string into a ratatui Color.
-/// Supports: hex (#rrggbb, #rgb), named colors, rgb(r,g,b), and reset aliases.
-pub fn parse_color(s: &str) -> ratatui::style::Color {
+/// Parse a color string into a ratatui Color, returning `None` for
+/// unrecognized values. Supports: hex (#rrggbb, #rgb), named colors,
+/// rgb(r,g,b), and reset aliases.
+pub fn parse_color_opt(s: &str) -> Option<ratatui::style::Color> {
     use ratatui::style::Color;
     let s = s.trim().to_lowercase();
 
     match s.as_str() {
-        "reset" | "default" | "none" | "transparent" => return Color::Reset,
+        "reset" | "default" | "none" | "transparent" => return Some(Color::Reset),
         _ => {}
     }
 
@@ -168,7 +169,7 @@ pub fn parse_color(s: &str) -> ratatui::style::Color {
                 u8::from_str_radix(&hex[2..4], 16),
                 u8::from_str_radix(&hex[4..6], 16),
             ) {
-                return Color::Rgb(r, g, b);
+                return Some(Color::Rgb(r, g, b));
             }
         } else if hex.len() == 3 {
             let chars: Vec<u8> = hex
@@ -176,7 +177,7 @@ pub fn parse_color(s: &str) -> ratatui::style::Color {
                 .filter_map(|c| u8::from_str_radix(&c.to_string(), 16).ok())
                 .collect();
             if chars.len() == 3 {
-                return Color::Rgb(chars[0] * 17, chars[1] * 17, chars[2] * 17);
+                return Some(Color::Rgb(chars[0] * 17, chars[1] * 17, chars[2] * 17));
             }
         }
     }
@@ -189,31 +190,45 @@ pub fn parse_color(s: &str) -> ratatui::style::Color {
                 parts[1].trim().parse::<u8>(),
                 parts[2].trim().parse::<u8>(),
             ) {
-                return Color::Rgb(r, g, b);
+                return Some(Color::Rgb(r, g, b));
             }
         }
     }
 
     match s.as_str() {
-        "black" => Color::Black,
-        "red" => Color::Red,
-        "green" => Color::Green,
-        "yellow" => Color::Yellow,
-        "blue" => Color::Blue,
-        "magenta" | "purple" => Color::Magenta,
-        "cyan" => Color::Cyan,
-        "white" => Color::White,
-        "gray" | "grey" => Color::Gray,
-        "darkgray" | "darkgrey" => Color::DarkGray,
-        "lightred" => Color::LightRed,
-        "lightgreen" => Color::LightGreen,
-        "lightyellow" => Color::LightYellow,
-        "lightblue" => Color::LightBlue,
-        "lightmagenta" => Color::LightMagenta,
-        "lightcyan" => Color::LightCyan,
-        _ => {
-            warn!(color = s, "unknown color, defaulting to cyan");
-            Color::Cyan
+        "black" => Some(Color::Black),
+        "red" => Some(Color::Red),
+        "green" => Some(Color::Green),
+        "yellow" => Some(Color::Yellow),
+        "blue" => Some(Color::Blue),
+        "magenta" | "purple" => Some(Color::Magenta),
+        "cyan" => Some(Color::Cyan),
+        "white" => Some(Color::White),
+        "gray" | "grey" => Some(Color::Gray),
+        "darkgray" | "darkgrey" => Some(Color::DarkGray),
+        "lightred" => Some(Color::LightRed),
+        "lightgreen" => Some(Color::LightGreen),
+        "lightyellow" => Some(Color::LightYellow),
+        "lightblue" => Some(Color::LightBlue),
+        "lightmagenta" => Some(Color::LightMagenta),
+        "lightcyan" => Some(Color::LightCyan),
+        _ => None,
+    }
+}
+
+/// Parse a color string into a ratatui Color, falling back to cyan (with a
+/// warning) for unrecognized values. Prefer `parse_color_opt` for optional
+/// settings so invalid values can fall back to a configured default instead
+/// of silently becoming cyan.
+pub fn parse_color(s: &str) -> ratatui::style::Color {
+    match parse_color_opt(s) {
+        Some(color) => color,
+        None => {
+            warn!(
+                color = s.trim().to_lowercase(),
+                "unknown color, defaulting to cyan"
+            );
+            ratatui::style::Color::Cyan
         }
     }
 }
@@ -267,7 +282,30 @@ light_name = "lattee"
 
         for value in ["reset", "default", "none", "transparent"] {
             assert_eq!(parse_color(value), Color::Reset, "value: {value}");
+            assert_eq!(parse_color_opt(value), Some(Color::Reset), "value: {value}");
         }
+    }
+
+    #[test]
+    fn parse_color_opt_rejects_unrecognized_values() {
+        use ratatui::style::Color;
+
+        assert_eq!(
+            parse_color_opt("#362d40"),
+            Some(Color::Rgb(0x36, 0x2d, 0x40))
+        );
+        assert_eq!(parse_color_opt("#abc"), Some(Color::Rgb(0xaa, 0xbb, 0xcc)));
+        assert_eq!(
+            parse_color_opt("rgb(54, 45, 64)"),
+            Some(Color::Rgb(54, 45, 64))
+        );
+        assert_eq!(parse_color_opt("cyan"), Some(Color::Cyan));
+        assert_eq!(parse_color_opt(""), None);
+        assert_eq!(parse_color_opt("  "), None);
+        assert_eq!(parse_color_opt("#362d4"), None);
+        assert_eq!(parse_color_opt("not-a-color"), None);
+        // The infallible wrapper keeps its historical cyan fallback.
+        assert_eq!(parse_color("not-a-color"), Color::Cyan);
     }
 
     #[test]

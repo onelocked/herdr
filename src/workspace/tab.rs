@@ -394,7 +394,9 @@ impl Tab {
         let runtime = match runtime {
             Ok(runtime) => runtime,
             Err(err) => {
-                self.layout.close_pane(new_id);
+                // Roll back the split without flattening so the pre-split
+                // ratios survive a failed spawn.
+                self.layout.close_pane_for_rollback(new_id);
                 return Err(err);
             }
         };
@@ -464,7 +466,9 @@ impl Tab {
 
         if self.layout.pane_count() > 1 {
             let next_root = self.promoted_root_if_needed(pane_id);
-            self.layout.close_pane(pane_id);
+            // Detach without flattening: if the move later fails, recovery
+            // reinserts the pane into the source tab's original geometry.
+            self.layout.close_pane_for_rollback(pane_id);
             if let Some(next_root) = next_root {
                 self.root_pane = next_root;
             }

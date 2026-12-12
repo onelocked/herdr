@@ -2095,10 +2095,20 @@ impl AppState {
         self.pane_id_aliases.retain(|_, alias| *alias != pane_id);
         self.public_pane_id_aliases
             .retain(|_, alias| *alias != pane_id);
-        let layout_tab_idx = self
-            .workspaces[ws_idx]
-            .find_tab_index_for_pane(pane_id)
-            .filter(|tab_idx| self.workspaces[ws_idx].tabs[*tab_idx].layout.pane_count() > 1);
+        // Pre-capture the tab index before removal: `Workspace::remove_pane`
+        // only removes the tab itself when its pane count drops to one
+        // (filtered out here), so a surviving tab keeps this index.
+        let layout_tab_idx = if self.pane_equalize_on_split {
+            self.workspaces.get(ws_idx).and_then(|ws| {
+                ws.find_tab_index_for_pane(pane_id).filter(|tab_idx| {
+                    ws.tabs
+                        .get(*tab_idx)
+                        .is_some_and(|tab| tab.layout.pane_count() > 1)
+                })
+            })
+        } else {
+            None
+        };
         let should_close_workspace = {
             let ws = &mut self.workspaces[ws_idx];
             ws.remove_pane(pane_id)
