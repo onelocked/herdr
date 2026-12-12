@@ -313,6 +313,10 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # splits open a new tab. Manual resizes are kept until the next split/close.
 # pane_equalize_on_split = false
 
+# Border color for unfocused panes, overriding the theme's muted color.
+# Accepts hex (#362d40), named colors, or rgb(r,g,b).
+# inactive_pane_border_color = "#362d40"
+
 # Show detected/reported agent labels in split pane borders when no manual pane name is set.
 # show_agent_labels_on_pane_borders = false
 

@@ -944,6 +944,9 @@ pub struct AppState {
     pub pane_scrollbars: bool,
     pub pane_gaps: bool,
     pub pane_equalize_on_split: bool,
+    /// Border color for unfocused panes from `[ui] inactive_pane_border_color`;
+    /// `None` falls back to the theme's muted overlay color.
+    pub inactive_pane_border_color: Option<Color>,
     pub show_agent_labels_on_pane_borders: bool,
     pub tab_bar_right: Vec<TabBarStatusSegment>,
     pub tab_bar_right_separator: String,
@@ -1204,6 +1207,7 @@ impl AppState {
             pane_scrollbars: true,
             pane_gaps: false,
             pane_equalize_on_split: false,
+            inactive_pane_border_color: None,
             show_agent_labels_on_pane_borders: false,
             tab_bar_right: Vec::new(),
             tab_bar_right_separator: " ".into(),

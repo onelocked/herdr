@@ -1000,6 +1000,12 @@
           "description": "Equalize split ratios by leaf count after a pane close or move. Pane splits always equalize up to three panes — a fourth stacks under its target and further splits open a new tab. Closing a pane in a four-pane tab rebuilds the remaining three as equal columns. Manual border drags and resizes keep their ratios until the next split or close."
         },
         {
+          "key": "ui.inactive_pane_border_color",
+          "type": "string",
+          "default": "null",
+          "description": "Border color for unfocused panes, overriding the theme's muted border color. Accepts hex (#362d40), named colors, or rgb(r,g,b) like ui.accent. The focused pane keeps the accent color. Unset uses the theme color."
+        },
+        {
           "key": "ui.show_agent_labels_on_pane_borders",
           "type": "boolean",
           "default": "false",
