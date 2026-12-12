@@ -2851,6 +2851,121 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pane_split_spawn_policy_stacks_fourth_and_opens_tab_for_fifth() {
+        let _guard = config_env_lock().lock().unwrap();
+        let original_shell = std::env::var_os("SHELL");
+        std::env::set_var("SHELL", exiting_test_command());
+
+        let mut app = test_app();
+        let workspace = Workspace::test_new("api-pane-split-spawn-policy");
+        let first_pane = workspace.tabs[0].root_pane;
+        app.state.workspaces = vec![workspace];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        app.state.selected = 0;
+
+        let split = |app: &mut App,
+                     target: crate::layout::PaneId,
+                     direction: crate::api::schema::SplitDirection|
+         -> (crate::layout::PaneId, String) {
+            let target_pane_id = app.pane_info(0, target).unwrap().pane_id;
+            let response = app.handle_api_request(crate::api::schema::Request {
+                id: "req_pane_split_spawn_policy".into(),
+                method: crate::api::schema::Method::PaneSplit(crate::api::schema::PaneSplitParams {
+                    workspace_id: Some(app.state.workspaces[0].id.clone()),
+                    target_pane_id: Some(target_pane_id),
+                    direction,
+                    ratio: None,
+                    cwd: None,
+                    focus: true,
+                    right_click: Default::default(),
+                    env: Default::default(),
+                }),
+            });
+            let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+            assert_eq!(response["result"]["type"], "pane_info");
+            let tab_id = response["result"]["pane"]["tab_id"].as_str().unwrap().to_string();
+            let (_, new_pane) = app
+                .parse_pane_id(response["result"]["pane"]["pane_id"].as_str().unwrap())
+                .unwrap();
+            (new_pane, tab_id)
+        };
+        let rect_of = |app: &App, tab_idx: usize, pane: crate::layout::PaneId| {
+            app.state.workspaces[0].tabs[tab_idx]
+                .layout
+                .panes(ratatui::layout::Rect::new(0, 0, 99, 20))
+                .into_iter()
+                .find(|info| info.id == pane)
+                .unwrap()
+                .rect
+        };
+
+        let (second, _) = split(
+            &mut app,
+            first_pane,
+            crate::api::schema::SplitDirection::Right,
+        );
+        let (third, _) = split(
+            &mut app,
+            second,
+            crate::api::schema::SplitDirection::Right,
+        );
+        let widths: Vec<u16> = [first_pane, second, third]
+            .iter()
+            .map(|pane| rect_of(&app, 0, *pane).width)
+            .collect();
+        assert_eq!(widths, [33, 33, 33]);
+
+        // Fourth pane: split-right on the first column stacks underneath it
+        // instead of squeezing the columns, and no equalize rebalances them.
+        let (fourth, fourth_tab_id) = split(
+            &mut app,
+            first_pane,
+            crate::api::schema::SplitDirection::Right,
+        );
+        assert_eq!(app.state.workspaces[0].tabs.len(), 1);
+        assert_eq!(fourth_tab_id, app.public_tab_id(0, 0).unwrap());
+        assert_eq!(app.state.workspaces[0].tabs[0].layout.pane_count(), 4);
+        let first_rect = rect_of(&app, 0, first_pane);
+        assert_eq!((first_rect.width, first_rect.height), (33, 10));
+        let fourth_rect = rect_of(&app, 0, fourth);
+        assert_eq!(
+            (
+                fourth_rect.x,
+                fourth_rect.y,
+                fourth_rect.width,
+                fourth_rect.height
+            ),
+            (0, 10, 33, 10)
+        );
+        assert_eq!(rect_of(&app, 0, second).width, 33);
+        assert_eq!(rect_of(&app, 0, third).width, 33);
+
+        // Fifth pane: the tab is full, so the split opens a new tab instead.
+        let (fifth, fifth_tab_id) = split(
+            &mut app,
+            first_pane,
+            crate::api::schema::SplitDirection::Right,
+        );
+        assert_eq!(app.state.workspaces[0].tabs.len(), 2);
+        assert_eq!(app.state.workspaces[0].tabs[0].layout.pane_count(), 4);
+        assert_eq!(app.state.workspaces[0].tabs[1].layout.pane_count(), 1);
+        assert_eq!(app.state.workspaces[0].tabs[1].root_pane, fifth);
+        assert!(app.state.workspaces[0].tabs[1].custom_name.is_none());
+        assert_eq!(fifth_tab_id, app.public_tab_id(0, 1).unwrap());
+        assert_eq!(app.state.workspaces[0].active_tab, 1);
+
+        let runtimes: Vec<_> = app.terminal_runtimes.drain().collect();
+        for (_terminal_id, runtime) in runtimes {
+            runtime.shutdown();
+        }
+        match original_shell {
+            Some(value) => std::env::set_var("SHELL", value),
+            None => std::env::remove_var("SHELL"),
+        }
+    }
+
+    #[tokio::test]
     async fn hidden_panes_start_at_the_size_their_tab_layout_gives_them() {
         let mut app = test_app();
         let mut visible = Workspace::test_new("visible-with-tiny-first-pane");

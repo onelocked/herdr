@@ -978,9 +978,10 @@ pub struct UiConfig {
     pub pane_scrollbars: bool,
     /// Keep split panes visually separated instead of sharing divider borders. Default: true.
     pub pane_gaps: bool,
-    /// Equalize split ratios by leaf count after a pane split or close.
-    /// Manual border drags and resizes keep their ratios until the next split
-    /// or close. Default: false.
+    /// Equalize split ratios by leaf count after a pane close or move.
+    /// Pane splits always equalize up to three panes (a fourth stacks under
+    /// its target; further splits open a new tab). Manual border drags and
+    /// resizes keep their ratios until the next split or close. Default: false.
     pub pane_equalize_on_split: bool,
     /// Show agent labels in split pane borders when no manual pane label is set. Default: false.
     pub show_agent_labels_on_pane_borders: bool,

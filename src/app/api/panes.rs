@@ -56,14 +56,32 @@ impl App {
             crate::api::schema::SplitDirection::Right => ratatui::layout::Direction::Horizontal,
             crate::api::schema::SplitDirection::Down => ratatui::layout::Direction::Vertical,
         };
-        let (rows, cols) = self
-            .state
-            .new_pane_size(crate::ui::NewPanePlacement::Split {
-                ws_idx,
-                target: target_pane_id,
-                direction,
-                ratio: params.ratio.unwrap_or(0.5),
-            });
+        // Spawn policy, keyed on the target tab's pane count: a fourth pane
+        // stacks under its target instead of squeezing the columns further,
+        // and splits beyond that open a new tab rather than a fifth pane.
+        let pane_count_before = self.state.workspaces.get(ws_idx).and_then(|ws| {
+            let tab_idx = ws.find_tab_index_for_pane(target_pane_id)?;
+            ws.tabs.get(tab_idx).map(|tab| tab.layout.pane_count())
+        });
+        let opens_new_tab = pane_count_before.is_some_and(|count| count >= 4);
+        let direction = if pane_count_before == Some(3)
+            && direction == ratatui::layout::Direction::Horizontal
+        {
+            ratatui::layout::Direction::Vertical
+        } else {
+            direction
+        };
+        let (rows, cols) = if opens_new_tab {
+            self.state.new_pane_size(crate::ui::NewPanePlacement::Alone)
+        } else {
+            self.state
+                .new_pane_size(crate::ui::NewPanePlacement::Split {
+                    ws_idx,
+                    target: target_pane_id,
+                    direction,
+                    ratio: params.ratio.unwrap_or(0.5),
+                })
+        };
         let split_cwd = params.cwd.map(std::path::PathBuf::from).or_else(|| {
             let follow_cwd = self.launch_cwd_for_pane_in_workspace(ws_idx, target_pane_id);
             Some(self.resolve_new_terminal_cwd(follow_cwd))
@@ -77,42 +95,80 @@ impl App {
             return encode_error(id, "pane_not_found", "pane not found");
         };
         let shell_config = crate::pane::PaneShellConfig::new(&default_shell, self.state.shell_mode);
-        let split_result = match params.ratio {
-            Some(ratio) => ws.split_pane_with_ratio(
-                target_pane_id,
-                direction,
-                ratio,
+        let (target_tab_idx, new_pane) = if opens_new_tab {
+            let cwd = split_cwd
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| "/".into()));
+            match ws.create_tab(
                 rows,
                 cols,
-                split_cwd,
+                cwd,
                 scrollback_limit_bytes,
                 host_terminal_theme,
                 host_terminal_appearance,
                 shell_config,
                 extra_env,
-                params.focus,
-            ),
-            None => ws.split_pane(
-                target_pane_id,
-                direction,
-                rows,
-                cols,
-                split_cwd,
-                scrollback_limit_bytes,
-                host_terminal_theme,
-                host_terminal_appearance,
-                shell_config,
-                extra_env,
-                params.focus,
-            ),
+            ) {
+                Ok((tab_idx, terminal, runtime)) => {
+                    let pane_id = ws.tabs[tab_idx].root_pane;
+                    (
+                        tab_idx,
+                        crate::workspace::NewPane {
+                            pane_id,
+                            terminal,
+                            runtime,
+                        },
+                    )
+                }
+                Err(err) => return encode_error(id, "pane_split_failed", err.to_string()),
+            }
+        } else {
+            let split_result = match params.ratio {
+                Some(ratio) => ws.split_pane_with_ratio(
+                    target_pane_id,
+                    direction,
+                    ratio,
+                    rows,
+                    cols,
+                    split_cwd,
+                    scrollback_limit_bytes,
+                    host_terminal_theme,
+                    host_terminal_appearance,
+                    shell_config,
+                    extra_env,
+                    params.focus,
+                ),
+                None => ws.split_pane(
+                    target_pane_id,
+                    direction,
+                    rows,
+                    cols,
+                    split_cwd,
+                    scrollback_limit_bytes,
+                    host_terminal_theme,
+                    host_terminal_appearance,
+                    shell_config,
+                    extra_env,
+                    params.focus,
+                ),
+            };
+            match split_result {
+                Some(Ok(result)) => result,
+                Some(Err(err)) => return encode_error(id, "pane_split_failed", err.to_string()),
+                None => return encode_error(id, "pane_not_found", "pane not found"),
+            }
         };
-        let (target_tab_idx, new_pane) = match split_result {
-            Some(Ok(result)) => result,
-            Some(Err(err)) => return encode_error(id, "pane_split_failed", err.to_string()),
-            None => return encode_error(id, "pane_not_found", "pane not found"),
-        };
-        self.state
-            .equalize_pane_layout_if_enabled(ws_idx, target_tab_idx);
+        // Splits without an explicit ratio equalize up to three panes; the
+        // stacked fourth pane must leave the existing ratios untouched.
+        if !opens_new_tab && params.ratio.is_none() && pane_count_before != Some(3) {
+            if let Some(tab) = self
+                .state
+                .workspaces
+                .get_mut(ws_idx)
+                .and_then(|ws| ws.tabs.get_mut(target_tab_idx))
+            {
+                tab.layout.equalize();
+            }
+        }
         if let Some(pane) = self.state.workspaces[ws_idx].pane_state_mut(new_pane.pane_id) {
             pane.right_click_passthrough = matches!(
                 params.right_click,
@@ -134,11 +190,15 @@ impl App {
             .insert(new_pane.terminal.id.clone(), new_pane.terminal);
         self.schedule_session_save();
         let pane = self.pane_info(ws_idx, new_pane.pane_id).unwrap();
-        self.emit_event(EventEnvelope {
-            event: EventKind::PaneCreated,
-            data: EventData::PaneCreated { pane: pane.clone() },
-        });
-        self.emit_layout_updated_event(ws_idx, target_tab_idx);
+        if opens_new_tab {
+            self.emit_tab_created_events(ws_idx, target_tab_idx);
+        } else {
+            self.emit_event(EventEnvelope {
+                event: EventKind::PaneCreated,
+                data: EventData::PaneCreated { pane: pane.clone() },
+            });
+            self.emit_layout_updated_event(ws_idx, target_tab_idx);
+        }
 
         encode_success(id, ResponseResult::PaneInfo { pane })
     }

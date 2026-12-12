@@ -308,9 +308,9 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # Keep split panes visually separated instead of sharing divider borders.
 # pane_gaps = true
 
-# Equalize split panes by leaf count after a split or close, instead of
-# halving the focused pane every time. Manual resizes are kept until the
-# next split or close.
+# Equalize split panes by leaf count after a close or move. Splits always
+# equalize up to three panes; a fourth stacks under its target and further
+# splits open a new tab. Manual resizes are kept until the next split/close.
 # pane_equalize_on_split = false
 
 # Show detected/reported agent labels in split pane borders when no manual pane name is set.

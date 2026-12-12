@@ -313,7 +313,7 @@ The sidebar is the main Herdr dashboard. Search `ui.` in the [Config reference](
 
 `ui.pane_borders` accepts `"auto"` (the default, borders only for split panes), `"always"` (also frame a single pane), or `"off"`. A single-pane frame requires `ui.pane_outer_borders = true`, because all its edges are outer edges. Existing boolean values remain valid: `true` means `"auto"` and `false` means `"off"`.
 
-Set `ui.pane_equalize_on_split = true` to equalize split panes by leaf count after every split and close — three panes in a row become thirds instead of 50/25/25. The default is `false`, which keeps the halving behavior. Manual border drags and keyboard resizes keep your ratios until the next split or close equalizes them again.
+Pane splits always equalize up to three panes — three panes in a row become thirds instead of 50/25/25. A fourth pane stacks under its target instead of squeezing the columns further, and further splits open a new tab. Set `ui.pane_equalize_on_split = true` to also equalize by leaf count after a pane closes or moves. The default is `false`. Manual border drags and keyboard resizes keep your ratios until the next split or close equalizes them again.
 
 ```toml
 [ui]

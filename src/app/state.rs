@@ -1006,8 +1006,9 @@ impl AppState {
     }
 
     /// Equalize a tab's split ratios when `pane_equalize_on_split` is on.
-    /// Call after a successful split, close, or move-insert, before reporting
-    /// the new layout; manual drags/resizes never call this.
+    /// Call after a successful close or move-insert, before reporting the
+    /// new layout; manual drags/resizes never call this. Pane splits handle
+    /// their own equalization in `handle_pane_split`.
     pub(crate) fn equalize_pane_layout_if_enabled(&mut self, ws_idx: usize, tab_idx: usize) {
         if !self.pane_equalize_on_split {
             return;
