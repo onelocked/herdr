@@ -997,7 +997,7 @@
           "key": "ui.pane_equalize_on_split",
           "type": "boolean",
           "default": "false",
-          "description": "Equalize split ratios by leaf count after a pane close or move. Pane splits always equalize up to three panes — a fourth stacks under its target and further splits open a new tab. Manual border drags and resizes keep their ratios until the next split or close."
+          "description": "Equalize split ratios by leaf count after a pane close or move. Pane splits always equalize up to three panes — a fourth stacks under its target and further splits open a new tab. Closing a pane in a four-pane tab rebuilds the remaining three as equal columns. Manual border drags and resizes keep their ratios until the next split or close."
         },
         {
           "key": "ui.show_agent_labels_on_pane_borders",

@@ -222,7 +222,8 @@ impl TileLayout {
     /// Close the focused pane, returning focus to the pane it came from when
     /// that pane is still open. Returns false if it's the last pane.
     pub fn close_focused(&mut self) -> bool {
-        if self.pane_count() <= 1 {
+        let pane_count_before = self.pane_count();
+        if pane_count_before <= 1 {
             return false;
         }
         let target = self.focus;
@@ -243,6 +244,9 @@ impl TileLayout {
             self.root = new_root;
             self.focus = new_focus;
             self.prev_focus = None;
+            if pane_count_before == 4 {
+                self.flatten_to_equal_columns();
+            }
             true
         } else {
             false
@@ -252,10 +256,11 @@ impl TileLayout {
     /// Close any pane. Focus and its history are left alone unless the closed
     /// pane is the focused one.
     pub fn close_pane(&mut self, id: PaneId) -> bool {
+        let pane_count_before = self.pane_count();
         if self.focus == id {
             return self.close_focused();
         }
-        if self.pane_count() <= 1 || !self.pane_ids().contains(&id) {
+        if pane_count_before <= 1 || !self.pane_ids().contains(&id) {
             return false;
         }
         let placeholder = PaneId::from_raw(0);
@@ -266,6 +271,9 @@ impl TileLayout {
         self.root = new_root;
         if self.prev_focus == Some(id) {
             self.prev_focus = None;
+        }
+        if pane_count_before == 4 {
+            self.flatten_to_equal_columns();
         }
         true
     }
@@ -297,6 +305,33 @@ impl TileLayout {
     /// `pane_equalize_on_split` in `[ui]` config).
     pub fn equalize(&mut self) {
         equalize_node(&mut self.root);
+    }
+
+    /// Rebuild the tree as a right-nested chain of side-by-side columns over
+    /// the current pane order and equalize it. Focus and focus history are
+    /// untouched (the pane ids do not change). Called when a close drops a
+    /// tab from four panes to three, so the survivors always land in three
+    /// equal columns regardless of which pane was removed or how the
+    /// four-pane layout was stacked.
+    fn flatten_to_equal_columns(&mut self) {
+        let ids = self.pane_ids();
+        let Some((last, head)) = ids.split_last() else {
+            return;
+        };
+        if head.is_empty() {
+            return;
+        }
+        let mut root = Node::Pane(*last);
+        for id in head.iter().rev() {
+            root = Node::Split {
+                direction: Direction::Horizontal,
+                ratio: 0.5,
+                first: Box::new(Node::Pane(*id)),
+                second: Box::new(root),
+            };
+        }
+        self.root = root;
+        self.equalize();
     }
 
     /// Set the ratio of a split node at the given path.
@@ -1415,6 +1450,78 @@ mod tests {
         assert_eq!(splits.len(), 2);
         assert!((splits[0].1 - 1.0 / 3.0).abs() < f32::EPSILON);
         assert!((splits[1].1 - 0.5).abs() < f32::EPSILON);
+    }
+
+    fn stacked_four_layout() -> (TileLayout, PaneId, PaneId, PaneId, PaneId) {
+        // The spawn-policy shape: three equal columns with the fourth pane
+        // stacked under the third: A | B | C/D.
+        let (mut layout, first) = TileLayout::new();
+        let second = layout
+            .split_pane(first, Direction::Horizontal, 0.5)
+            .unwrap();
+        let third = layout
+            .split_pane(second, Direction::Horizontal, 0.5)
+            .unwrap();
+        layout.equalize();
+        let fourth = layout
+            .split_pane(third, Direction::Vertical, 0.5)
+            .unwrap();
+        (layout, first, second, third, fourth)
+    }
+
+    #[test]
+    fn closing_middle_column_of_stacked_four_flattens_to_three_equal_columns() {
+        let (mut layout, first, second, third, fourth) = stacked_four_layout();
+
+        assert!(layout.close_pane(second));
+
+        assert_eq!(layout.pane_ids(), [first, third, fourth]);
+        let rects = pane_rects(&layout);
+        let widths: Vec<u16> = rects.iter().map(|(_, rect)| rect.width).collect();
+        assert_eq!(widths, [33, 34, 33]);
+        // The stacked pair unstacks into its own column.
+        assert!(rects.iter().all(|(_, rect)| rect.height == 40));
+        let splits = split_snapshot(&layout);
+        assert_eq!(splits.len(), 2);
+        assert!(splits.iter().all(|(dir, _)| *dir == Direction::Horizontal));
+        assert!((splits[0].1 - 1.0 / 3.0).abs() < f32::EPSILON);
+        assert!((splits[1].1 - 0.5).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn closing_focused_stacked_pane_flattens_to_three_equal_columns() {
+        let (mut layout, first, second, third, fourth) = stacked_four_layout();
+        layout.focus_pane(third);
+
+        assert!(layout.close_focused());
+
+        assert_eq!(layout.pane_ids(), [first, second, fourth]);
+        assert_eq!(layout.focused(), first);
+        let widths: Vec<u16> = pane_rects(&layout)
+            .iter()
+            .map(|(_, rect)| rect.width)
+            .collect();
+        assert_eq!(widths, [33, 34, 33]);
+    }
+
+    #[test]
+    fn closing_from_three_panes_does_not_flatten() {
+        let (mut layout, first) = TileLayout::new();
+        let second = layout
+            .split_pane(first, Direction::Horizontal, 0.5)
+            .unwrap();
+        let third = layout
+            .split_pane(second, Direction::Horizontal, 0.5)
+            .unwrap();
+        layout.equalize();
+
+        assert!(layout.close_pane(second));
+
+        // 3 -> 2 keeps the existing ratios; flattening is only for 4 -> 3.
+        let splits = split_snapshot(&layout);
+        assert_eq!(splits.len(), 1);
+        assert!((splits[0].1 - 1.0 / 3.0).abs() < f32::EPSILON);
+        assert_eq!(layout.pane_ids(), [first, third]);
     }
 
     #[test]
