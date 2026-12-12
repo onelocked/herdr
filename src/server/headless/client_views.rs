@@ -852,6 +852,11 @@ impl HeadlessServer {
         let create_focus_requested = match &msg.request.method {
             api::schema::Method::WorkspaceCreate(params) => params.focus,
             api::schema::Method::TabCreate(params) => params.focus,
+            // A focused split normally stays in its tab (target unchanged, so
+            // `target_changed` below stays false); when it overflows into a
+            // new tab, shell clients must follow the moved focus like they do
+            // for a focused tab create.
+            api::schema::Method::PaneSplit(params) => params.focus,
             _ => false,
         };
         let inspect_pane_move = matches!(

@@ -233,3 +233,78 @@ async fn public_pane_move_without_effective_focus_preserves_client_views() {
         shutdown_test_runtimes(&mut server);
     }
 }
+
+#[tokio::test]
+async fn public_pane_split_into_new_tab_focuses_shell_client_on_it() {
+    let mut server = test_headless_server();
+    let mut workspace = crate::workspace::Workspace::test_new("split-overflow");
+    // Fill the only tab to the four-pane cap with layout-only test splits.
+    workspace.test_split(ratatui::layout::Direction::Horizontal);
+    workspace.test_split(ratatui::layout::Direction::Horizontal);
+    workspace.test_split(ratatui::layout::Direction::Horizontal);
+    server.app.state.workspaces = vec![workspace];
+    server.app.state.ensure_test_terminals();
+    server.app.state.active = Some(0);
+    server.app.state.selected = 0;
+    server.app.state.mode = crate::app::Mode::Terminal;
+
+    let target = server.app.state.workspaces[0].tabs[0].root_pane;
+    let target_id = server.app.public_pane_id(0, target).unwrap();
+    let first_tab_id = server.app.public_tab_id(0, 0).unwrap();
+
+    let (control_rx, render_rx) = connect_test_shell(&mut server, 9, 80, 23);
+    let initial = client_shell_snapshot(&control_rx);
+    assert_eq!(
+        server.shell_tab_id_for_client(9).as_deref(),
+        Some(first_tab_id.as_str())
+    );
+
+    // A focused public split on a full tab overflows into a new tab.
+    let (respond_to, response_rx) = std::sync::mpsc::channel();
+    server.handle_api_request_with_shutdown_check(crate::api::ApiRequestMessage {
+        request: crate::api::schema::Request {
+            id: "split-overflow".into(),
+            method: crate::api::schema::Method::PaneSplit(crate::api::schema::PaneSplitParams {
+                workspace_id: None,
+                target_pane_id: Some(target_id),
+                direction: crate::api::schema::SplitDirection::Right,
+                ratio: None,
+                cwd: None,
+                focus: true,
+                right_click: Default::default(),
+                env: Default::default(),
+            }),
+        },
+        respond_to,
+        response_write_complete: None,
+    });
+    let response = response_rx.recv().expect("split response");
+    let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+    let ResponseResult::PaneInfo { pane } = success.result else {
+        panic!("expected pane info response");
+    };
+
+    assert_eq!(server.app.state.workspaces[0].tabs.len(), 2);
+    assert_ne!(pane.tab_id, first_tab_id);
+    assert!(pane.focused);
+    // The client must follow the moved focus to the new tab, not keep
+    // viewing the full tab the split started from.
+    assert_eq!(
+        server.shell_tab_id_for_client(9).as_deref(),
+        Some(pane.tab_id.as_str())
+    );
+
+    server.render_and_stream();
+    let snapshot = client_shell_snapshot(&control_rx);
+    assert!(snapshot.revision > initial.revision);
+    assert_eq!(
+        snapshot.focused_tab_id.as_deref(),
+        Some(pane.tab_id.as_str())
+    );
+    assert_eq!(
+        snapshot.focused_pane_id.as_deref(),
+        Some(pane.pane_id.as_str())
+    );
+    let _surface = recv_pane_surface(&render_rx, "overflow split surface");
+    shutdown_test_runtimes(&mut server);
+}
