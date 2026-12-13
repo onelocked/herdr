@@ -237,11 +237,23 @@ impl ClientShellState {
         let rows =
             render::client_navigator_rows(&self.endpoints, &self.active_endpoint_id, navigator);
         let viewport_rows = viewport_rows.max(1);
-        navigator.scroll = scroll.min(rows.len().saturating_sub(viewport_rows));
+        // `scroll` arrives as a rendered-line offset (rows + separator
+        // blanks) from the scrollbar metrics; convert to a row index.
+        let target_line = scroll;
+        let max_line = super::aggregate_navigation::navigator_total_lines(&rows)
+            .saturating_sub(viewport_rows);
+        navigator.scroll = super::aggregate_navigation::navigator_row_at_line(
+            &rows,
+            target_line.min(max_line),
+        );
         let selected =
             super::aggregate_navigation::navigator_selected_index(&rows, navigator).unwrap_or(0);
         // Keep the selection in the dragged viewport so rendering does not snap back to it.
-        let selected = selected.clamp(navigator.scroll, navigator.scroll + viewport_rows - 1);
+        let last_line = target_line.min(max_line) + viewport_rows - 1;
+        let selected = selected.clamp(
+            navigator.scroll,
+            super::aggregate_navigation::navigator_row_at_line(&rows, last_line),
+        );
         navigator.selected = rows.get(selected).map(|row| row.target.clone());
     }
 

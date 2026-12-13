@@ -796,14 +796,35 @@ fn render_navigator_overlay(
     );
     let body = Rect::new(i.x, i.y + 2, i.width, i.height.saturating_sub(5));
     let selected = super::aggregate_navigation::navigator_selected_index(&rows, n).unwrap_or(0);
-    let max = rows.len().saturating_sub(body.height as usize);
-    let scroll = n
+    // Scrollbar and reveal math run in rendered lines (rows + separator
+    // blanks); `scroll` itself stays a row index.
+    let total_lines = super::aggregate_navigation::navigator_total_lines(&rows);
+    let max = total_lines.saturating_sub(body.height as usize);
+    let mut separator_prefix = Vec::with_capacity(rows.len());
+    let mut separators = 0;
+    for row in &rows {
+        separators += usize::from(row.separator_before);
+        separator_prefix.push(separators);
+    }
+    let mut scroll = n
         .scroll
         .max(selected.saturating_sub(body.height.saturating_sub(1) as usize))
         .min(selected)
         .min(max);
+    while scroll < selected {
+        let separators_between = separator_prefix[selected] - separator_prefix[scroll];
+        if selected - scroll + separators_between < body.height as usize {
+            break;
+        }
+        scroll += 1;
+    }
+    let scroll_lines = if scroll == 0 {
+        0
+    } else {
+        scroll + separator_prefix[scroll - 1] - separator_prefix[0]
+    };
     let metrics = crate::pane::ScrollMetrics {
-        offset_from_bottom: max.saturating_sub(scroll),
+        offset_from_bottom: max.saturating_sub(scroll_lines),
         max_offset_from_bottom: max,
         viewport_rows: usize::from(body.height),
     };
@@ -821,13 +842,40 @@ fn render_navigator_overlay(
             Style::default().fg(p.overlay0).bg(p.panel_bg),
         );
     }
-    for (ix, r) in rows
-        .iter()
-        .enumerate()
-        .skip(scroll)
-        .take(body.height as usize)
-    {
-        let rect = Rect::new(body.x, body.y + (ix - scroll) as u16, row_width, 1);
+    // One reverse pass: a row is not the last of its siblings when a
+    // same-depth row follows before any shallower row.
+    let max_depth = rows.iter().map(|r| r.depth).max().unwrap_or_default();
+    let mut seen_depth = vec![false; usize::from(max_depth) + 1];
+    let mut not_last = vec![false; rows.len()];
+    for ix in (0..rows.len()).rev() {
+        let depth = usize::from(rows[ix].depth);
+        not_last[ix] = seen_depth[depth];
+        for seen in &mut seen_depth[depth + 1..] {
+            *seen = false;
+        }
+        seen_depth[depth] = true;
+    }
+    // Nearest preceding linked header one depth up, for ancestor bars.
+    let mut linked_ancestor: Vec<Option<usize>> = vec![None; rows.len()];
+    let mut last_at_depth: Vec<Option<usize>> = vec![None; usize::from(max_depth) + 1];
+    for (ix, row) in rows.iter().enumerate() {
+        let depth = usize::from(row.depth);
+        if depth >= 2 {
+            linked_ancestor[ix] =
+                last_at_depth[depth - 1].filter(|&a| rows[a].linked);
+        }
+        last_at_depth[depth] = Some(ix);
+    }
+    let mut cursor_y = body.y;
+    for (ix, r) in rows.iter().enumerate().skip(scroll) {
+        if r.separator_before && cursor_y > body.y {
+            cursor_y += 1;
+        }
+        if cursor_y >= body.y + body.height {
+            break;
+        }
+        let rect = Rect::new(body.x, cursor_y, row_width, 1);
+        cursor_y += 1;
         row_hits.push((rect, r.target.clone()));
         let st = if r.stale {
             Style::default()
@@ -855,17 +903,15 @@ fn render_navigator_overlay(
                 .bg(p.panel_bg)
         };
         let is_pane = matches!(r.target, ClientNavigatorTarget::Pane { .. });
-        let connector = if !is_pane {
+        let is_branch = is_pane || r.linked;
+        let connector = if !is_branch {
             ""
-        } else if rows
-            .get(ix + 1)
-            .is_some_and(|next| matches!(next.target, ClientNavigatorTarget::Pane { .. }))
-        {
+        } else if not_last[ix] {
             "├─ "
         } else {
             "└─ "
         };
-        let padding = u16::from(r.depth.saturating_sub(u8::from(is_pane))) * 2 + 1;
+        let padding = u16::from(r.depth.saturating_sub(u8::from(is_branch))) * 2 + 1;
         let connector_x = rect.x + padding;
         let indent = format!("{:width$}{connector}", "", width = usize::from(padding));
         let current = if r.current { "◆ " } else { "" };
@@ -897,7 +943,7 @@ fn render_navigator_overlay(
             &label,
             st,
         );
-        if is_pane {
+        if is_branch {
             put_text(
                 b,
                 connector_x,
@@ -910,6 +956,24 @@ fn render_navigator_overlay(
                     st.fg(p.overlay0)
                 },
             );
+        }
+        if is_pane {
+            if let Some(ancestor) = linked_ancestor[ix] {
+                if not_last[ancestor] {
+                    put_text(
+                        b,
+                        rect.x + padding.saturating_sub(2),
+                        rect.y,
+                        1,
+                        "│",
+                        if r.stale || ix == selected {
+                            st
+                        } else {
+                            st.fg(p.overlay0)
+                        },
+                    );
+                }
+            }
         }
         if let Some(status) = r.status {
             let prefix = format!("{indent}{current}");

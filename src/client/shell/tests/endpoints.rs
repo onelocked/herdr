@@ -2577,6 +2577,111 @@ fn navigator_uses_machine_parents_only_for_federated_clients() {
 }
 
 #[test]
+fn navigator_nests_linked_worktree_workspaces_under_repo_parent() {
+    let mut snap = snapshot();
+    let template_ws = snap.workspaces[0].clone();
+    let template_tab = snap.tabs[0].clone();
+    let template_pane = snap.panes[0].clone();
+    // Deliberately unordered: a linked child precedes its parent.
+    let specs: &[(&str, &str, Option<(&str, bool)>)] = &[
+        ("ws_linked_b", "optimise-galaxy", Some(("repo", true))),
+        ("ws_parent", "tuishell", Some(("repo", false))),
+        ("ws_plain", "plain-other", None),
+        ("ws_linked_a", "fix-control-center", Some(("repo", true))),
+        ("ws_lone", "lone-linked", Some(("other", true))),
+    ];
+    snap.workspaces.clear();
+    snap.tabs.clear();
+    snap.panes.clear();
+    for (n, (id, label, worktree)) in specs.iter().enumerate() {
+        let tab_id = format!("{id}-tab");
+        let mut ws = template_ws.clone();
+        ws.workspace_id = (*id).into();
+        ws.active_tab_id = tab_id.clone();
+        ws.number = n + 1;
+        ws.label = (*label).into();
+        ws.custom_label = true;
+        ws.branch = Some((*label).into());
+        ws.worktree = worktree.map(|(key, is_linked_worktree)| ClientShellWorktree {
+            key: key.into(),
+            label: (*label).into(),
+            is_linked_worktree,
+        });
+        let mut tab = template_tab.clone();
+        tab.tab_id = tab_id.clone();
+        tab.workspace_id = (*id).into();
+        tab.label = (*label).into();
+        tab.custom_label = true;
+        let mut pane = template_pane.clone();
+        pane.pane_id = format!("{id}-pane");
+        pane.workspace_id = (*id).into();
+        pane.tab_id = tab_id;
+        snap.workspaces.push(ws);
+        snap.tabs.push(tab);
+        snap.panes.push(pane);
+    }
+    snap.workspaces
+        .iter_mut()
+        .find(|ws| ws.workspace_id == "ws_parent")
+        .expect("parent fixture")
+        .branch = Some("main".into());
+
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snap));
+    state.open_navigator_overlay();
+    let rows = {
+        let ClientShellOverlay::Navigator(navigator) = state.overlay.as_ref().expect("navigator")
+        else {
+            panic!("expected navigator");
+        };
+        render::client_navigator_rows(&state.endpoints, &state.active_endpoint_id, navigator)
+    };
+    let shape = rows
+        .iter()
+        .map(|row| {
+            (
+                row.label.as_str(),
+                row.depth,
+                row.linked,
+                row.status.is_some(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shape,
+        vec![
+            ("tuishell", 0, false, false),
+            ("tuishell", 1, false, true),
+            ("optimise-galaxy", 1, true, false),
+            ("optimise-galaxy", 2, false, true),
+            ("fix-control-center", 1, true, false),
+            ("fix-control-center", 2, false, true),
+            ("plain-other", 0, false, false),
+            ("plain-other", 1, false, true),
+            ("lone-linked", 0, false, false),
+            ("lone-linked", 1, false, true),
+        ]
+    );
+    assert_eq!(rows[0].meta, "main ↑2");
+    assert!(rows[0].separator_before);
+    assert!(rows[6].separator_before);
+    assert!(!rows[2].separator_before);
+
+    let ClientShellOverlay::Navigator(navigator) = state.overlay.as_mut().expect("navigator")
+    else {
+        panic!("expected navigator");
+    };
+    navigator.query = TextEditor::from("optimise-galaxy");
+    let rows =
+        render::client_navigator_rows(&state.endpoints, &state.active_endpoint_id, navigator);
+    let labels = rows
+        .iter()
+        .map(|row| row.label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, vec!["tuishell", "optimise-galaxy", "optimise-galaxy"]);
+}
+
+#[test]
 fn navigator_keeps_saved_machine_visible_before_metadata_arrives() {
     let (mut state, endpoint_id) = state_with_remote();
     let endpoint = state

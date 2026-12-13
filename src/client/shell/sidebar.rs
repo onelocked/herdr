@@ -455,10 +455,11 @@ pub(crate) fn render_sidebar(
     );
 }
 
-pub(crate) fn workspace_entries(
+/// Workspaces sharing a `worktree.key`, plus the keys whose group contains
+/// both a repo parent (`!is_linked_worktree`) and a linked worktree.
+pub(crate) fn worktree_groups(
     snapshot: &ClientShellSnapshot,
-    collapsed_groups: &HashSet<String>,
-) -> Vec<WorkspaceEntry> {
+) -> (HashMap<&str, Vec<usize>>, HashSet<&str>) {
     let mut members = HashMap::<&str, Vec<usize>>::new();
     for (index, workspace) in snapshot.workspaces.iter().enumerate() {
         if let Some(worktree) = &workspace.worktree {
@@ -468,20 +469,31 @@ pub(crate) fn workspace_entries(
     let grouped = members
         .iter()
         .filter(|(_, indices)| {
-            indices.iter().any(|index| {
-                snapshot.workspaces[*index]
+            let mut has_parent = false;
+            let mut has_linked = false;
+            for index in indices.iter().copied() {
+                match snapshot.workspaces[index]
                     .worktree
                     .as_ref()
-                    .is_some_and(|worktree| worktree.is_linked_worktree)
-            }) && indices.iter().any(|index| {
-                snapshot.workspaces[*index]
-                    .worktree
-                    .as_ref()
-                    .is_some_and(|worktree| !worktree.is_linked_worktree)
-            })
+                    .map(|w| w.is_linked_worktree)
+                {
+                    Some(true) => has_linked = true,
+                    Some(false) => has_parent = true,
+                    None => {}
+                }
+            }
+            has_parent && has_linked
         })
         .map(|(key, _)| *key)
         .collect::<HashSet<_>>();
+    (members, grouped)
+}
+
+pub(crate) fn workspace_entries(
+    snapshot: &ClientShellSnapshot,
+    collapsed_groups: &HashSet<String>,
+) -> Vec<WorkspaceEntry> {
+    let (members, grouped) = worktree_groups(snapshot);
     let mut emitted = HashSet::<&str>::new();
     let mut entries = Vec::new();
     for (index, workspace) in snapshot.workspaces.iter().enumerate() {

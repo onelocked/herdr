@@ -328,10 +328,27 @@ pub(super) fn navigator_rows(
                     .or_insert_with(Vec::new)
                     .push(pane);
             }
+            // A repo parent workspace with linked worktree workspaces
+            // forms one tree instead of flat peers (see sidebar grouping).
+            let (group_members, grouped) = super::sidebar::worktree_groups(snapshot);
+            struct Pending {
+                group: Option<String>,
+                linked: bool,
+                visible: bool,
+                header: ClientNavigatorRow,
+                panes: Vec<ClientNavigatorRow>,
+            }
+            let mut pending: Vec<Pending> = Vec::new();
             for workspace in &snapshot.workspaces {
                 let workspace_matches = endpoint_query_matches
                     || text(&workspace.label)
                     || workspace.branch.as_deref().is_some_and(text);
+                let worktree = workspace.worktree.as_ref();
+                let group = worktree
+                    .filter(|w| grouped.contains(w.key.as_str()))
+                    .map(|w| w.key.clone());
+                let linked = group.is_some()
+                    && worktree.is_some_and(|w| w.is_linked_worktree);
                 let mut children = Vec::new();
                 let workspace_tabs = tabs_by_workspace
                     .get(workspace.workspace_id.as_str())
@@ -400,7 +417,7 @@ pub(super) fn navigator_rows(
                                 || text(&pane.pane_id))
                         {
                             children.push(ClientNavigatorRow {
-                                depth: 1 + depth_offset,
+                                depth: 1 + depth_offset + u8::from(linked),
                                 label,
                                 meta: meta.to_owned(),
                                 detail: format!(
@@ -412,6 +429,8 @@ pub(super) fn navigator_rows(
                                 stale,
                                 current: endpoint.endpoint_id == *active_endpoint_id
                                     && snapshot.focused_pane_id.as_deref() == Some(&pane.pane_id),
+                                linked: false,
+                                separator_before: false,
                                 target: ClientNavigatorTarget::Pane {
                                     endpoint_id: endpoint.endpoint_id.clone(),
                                     pane_id: pane.pane_id.clone(),
@@ -420,25 +439,117 @@ pub(super) fn navigator_rows(
                         }
                     }
                 }
-                if !filtering
+                let visible = !filtering
                     || !children.is_empty()
-                    || (navigator.filter.is_none() && !query.is_empty() && workspace_matches)
-                {
-                    endpoint_rows.push(ClientNavigatorRow {
-                        depth: depth_offset,
+                    || (navigator.filter.is_none() && !query.is_empty() && workspace_matches);
+                let linked_children = match &group {
+                    Some(key) if !linked => group_members
+                        .get(key.as_str())
+                        .map_or(0, |indices| {
+                            indices
+                                .iter()
+                                .filter(|index| {
+                                    snapshot.workspaces[**index]
+                                        .worktree
+                                        .as_ref()
+                                        .is_some_and(|w| w.is_linked_worktree)
+                                })
+                                .count()
+                        }),
+                    _ => 0,
+                };
+                let meta = match (workspace.branch.as_deref(), linked_children) {
+                    (Some(branch), count) if count > 0 => format!("{branch} ↑{count}"),
+                    (Some(branch), _) => branch.to_owned(),
+                    (None, count) if count > 0 => format!("↑{count}"),
+                    (None, _) => String::new(),
+                };
+                pending.push(Pending {
+                    group,
+                    linked,
+                    visible,
+                    header: ClientNavigatorRow {
+                        depth: depth_offset + u8::from(linked),
                         label: workspace.label.clone(),
-                        meta: workspace.branch.clone().unwrap_or_default(),
+                        meta,
                         detail: workspace.new_workspace_cwd.clone(),
                         agent: None,
                         status: None,
                         stale,
                         current: false,
+                        linked,
+                        separator_before: !linked,
                         target: ClientNavigatorTarget::Workspace {
                             endpoint_id: endpoint.endpoint_id.clone(),
                             workspace_id: workspace.workspace_id.clone(),
                         },
-                    });
-                    endpoint_rows.extend(children);
+                    },
+                    panes: children,
+                });
+            }
+            let mut pendings: Vec<Option<Pending>> =
+                pending.into_iter().map(Some).collect();
+            let mut visible_groups = HashSet::<String>::new();
+            for p in pendings.iter().flatten() {
+                if p.visible {
+                    if let Some(key) = &p.group {
+                        if !visible_groups.contains(key.as_str()) {
+                            visible_groups.insert(key.clone());
+                        }
+                    }
+                }
+            }
+            let mut emitted_groups = HashSet::<String>::new();
+            for index in 0..pendings.len() {
+                let mut first_group = None;
+                let mut single_visible = false;
+                {
+                    let Some(p) = pendings[index].as_ref() else {
+                        continue;
+                    };
+                    match p.group.as_deref() {
+                        None => single_visible = p.visible,
+                        Some(key)
+                            if visible_groups.contains(key)
+                                && !emitted_groups.contains(key) =>
+                        {
+                            first_group = Some(key.to_owned());
+                        }
+                        Some(_) => continue,
+                    }
+                }
+                if let Some(key) = first_group {
+                    emitted_groups.insert(key.clone());
+                    let Some(members) = group_members.get(key.as_str()) else {
+                        continue;
+                    };
+                    let members = members.clone();
+                    for &i in &members {
+                        let is_parent =
+                            pendings[i].as_ref().is_some_and(|p| !p.linked);
+                        if is_parent {
+                            if let Some(p) = pendings[i].take() {
+                                endpoint_rows.push(p.header);
+                                endpoint_rows.extend(p.panes);
+                            }
+                        }
+                    }
+                    for &i in &members {
+                        let take_child = pendings[i]
+                            .as_ref()
+                            .is_some_and(|p| p.linked && p.visible);
+                        if take_child {
+                            if let Some(p) = pendings[i].take() {
+                                endpoint_rows.push(p.header);
+                                endpoint_rows.extend(p.panes);
+                            }
+                        }
+                    }
+                } else if single_visible {
+                    if let Some(p) = pendings[index].take() {
+                        endpoint_rows.push(p.header);
+                        endpoint_rows.extend(p.panes);
+                    }
                 }
             }
         }
@@ -453,6 +564,8 @@ pub(super) fn navigator_rows(
                     status: None,
                     stale,
                     current: false,
+                    linked: false,
+                    separator_before: false,
                     target: ClientNavigatorTarget::Machine {
                         endpoint_id: endpoint.endpoint_id.clone(),
                     },
@@ -482,4 +595,31 @@ pub(super) fn selected_navigator_target(
     navigator: &ClientNavigatorOverlay,
 ) -> Option<ClientNavigatorTarget> {
     navigator_selected_index(rows, navigator).map(|index| rows[index].target.clone())
+}
+
+/// Rendered lines for `rows`: one per row plus the blank line before each
+/// top-level workspace group after the first row.
+pub(super) fn navigator_total_lines(rows: &[ClientNavigatorRow]) -> usize {
+    rows.len()
+        + rows
+            .iter()
+            .skip(1)
+            .filter(|row| row.separator_before)
+            .count()
+}
+
+/// Row whose first rendered line (with its own separator blank skipped, as
+/// when it tops the viewport) is the last line at or before `target`.
+pub(super) fn navigator_row_at_line(rows: &[ClientNavigatorRow], target: usize) -> usize {
+    let mut row = 0;
+    let mut line = 0;
+    for (index, current) in rows.iter().enumerate() {
+        if line > target {
+            break;
+        }
+        row = index;
+        line += 1
+            + usize::from(index > 0 && current.separator_before);
+    }
+    row
 }

@@ -357,6 +357,10 @@ pub(super) struct ClientNavigatorRow {
     pub(super) status: Option<crate::api::schema::AgentStatus>,
     pub(super) stale: bool,
     pub(super) current: bool,
+    /// Workspace row nested under its repo parent (linked worktree).
+    pub(super) linked: bool,
+    /// Blank line before this top-level workspace group when rendered.
+    pub(super) separator_before: bool,
     pub(super) target: ClientNavigatorTarget,
 }
 
