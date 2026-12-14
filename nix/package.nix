@@ -44,6 +44,8 @@ rustPlatform.buildRustPackage {
         ../distribution/install.ps1
         ../docs/next/api/herdr-api.schema.json
         ../src
+        ../distribution/latest.json
+        ../tests/fixtures
         ../vendor/libghostty-vt
         ../vendor/libghostty-vt.vendor.json
         ../vendor/portable-pty
@@ -78,7 +80,8 @@ rustPlatform.buildRustPackage {
 
   # Rust tests are covered by the normal CI workflow. The Nix check is
   # intentionally build-only so it validates packaging inputs without
-  # duplicating the full Rust test suite.
+  # duplicating the full Rust test suite. The checked `herdr` flake
+  # package re-enables doCheck via overrideAttrs.
   doCheck = false;
 
   meta = {

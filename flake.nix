@@ -54,13 +54,32 @@
         system:
         let
           pkgs = pkgsFor system;
-          herdr = pkgs.callPackage ./nix/package.nix {
+          herdr =
+            (pkgs.callPackage ./nix/package.nix {
+              rustPlatform = rustPlatformFor pkgs;
+            }).overrideAttrs
+              (_: {
+                doCheck = true;
+                # Vendored ghostty-vt tests hardcode /var/tmp paths that do
+                # not exist in the Nix sandbox, so run only the herdr crate.
+                preCheck = ''
+                  export HOME="$TMPDIR/home"
+                  export XDG_CONFIG_HOME="$HOME/.config"
+                  export XDG_DATA_HOME="$HOME/.local/share"
+                  export XDG_STATE_HOME="$HOME/.local/state"
+                  export XDG_RUNTIME_DIR="$TMPDIR/runtime"
+                  mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+                '';
+                checkPhase = ''
+                  cargo test -p herdr --locked
+                '';
+              });
+          default = pkgs.callPackage ./nix/package.nix {
             rustPlatform = rustPlatformFor pkgs;
           };
         in
         {
-          inherit herdr;
-          default = herdr;
+          inherit herdr default;
         }
       );
 
@@ -73,7 +92,7 @@
       });
 
       checks = forAllSystems (system: {
-        herdr = self.packages.${system}.default;
+        herdr = self.packages.${system}.herdr;
         default = self.checks.${system}.herdr;
       });
 

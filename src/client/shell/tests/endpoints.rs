@@ -2499,6 +2499,11 @@ fn local_direct_graphics_accept_server_ids_across_endpoint_switches_and_restarts
 #[test]
 fn navigator_uses_machine_parents_only_for_federated_clients() {
     let (mut state, _) = state_with_remote();
+    for endpoint in &mut state.endpoints {
+        if let Some(snapshot) = endpoint.snapshot.as_deref_mut() {
+            snapshot.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
+        }
+    }
     state.open_navigator_overlay();
     let ClientShellOverlay::Navigator(navigator) = state.overlay.as_ref().expect("navigator")
     else {
@@ -2544,7 +2549,9 @@ fn navigator_uses_machine_parents_only_for_federated_clients() {
     }
 
     let mut local = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
-    local.set_snapshot(Box::new(snapshot()));
+    let mut local_snapshot = snapshot();
+    local_snapshot.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
+    local.set_snapshot(Box::new(local_snapshot));
     local.set_pane_surface(surface());
     let frame = local.compose(100, 28).expect("local-only sidebar");
     assert!(local.hits.machines.is_empty());
@@ -2616,6 +2623,7 @@ fn navigator_nests_linked_worktree_workspaces_under_repo_parent() {
         pane.pane_id = format!("{id}-pane");
         pane.workspace_id = (*id).into();
         pane.tab_id = tab_id;
+        snap.agents.push(agent_for(&pane.pane_id, id, &pane.tab_id));
         snap.workspaces.push(ws);
         snap.tabs.push(tab);
         snap.panes.push(pane);
@@ -2760,6 +2768,11 @@ fn navigator_machine_selection_opens_its_remembered_view() {
 #[test]
 fn navigator_foreign_pane_selection_activates_its_endpoint() {
     let (mut state, endpoint_id) = state_with_remote();
+    for endpoint in &mut state.endpoints {
+        if let Some(snapshot) = endpoint.snapshot.as_deref_mut() {
+            snapshot.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
+        }
+    }
     state.open_navigator_overlay();
     let selected = {
         let ClientShellOverlay::Navigator(navigator) = state.overlay.as_ref().expect("navigator")
@@ -3065,6 +3078,11 @@ fn collapsed_aggregate_workspace_status_uses_its_status_color() {
 #[test]
 fn navigator_workspace_arrows_cross_machine_headings_without_activating_them() {
     let (mut state, endpoint_id) = state_with_remote();
+    for endpoint in &mut state.endpoints {
+        if let Some(snapshot) = endpoint.snapshot.as_deref_mut() {
+            snapshot.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
+        }
+    }
     state.open_navigator_overlay();
     for (key, expected_endpoint) in [
         (KeyCode::Right, endpoint_id),

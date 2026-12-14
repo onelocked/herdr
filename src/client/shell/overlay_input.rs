@@ -209,7 +209,23 @@ impl ClientShellState {
         navigator.selected = rows
             .iter()
             .find(|row| row.current)
-            .map(|row| row.target.clone());
+            .map(|row| row.target.clone())
+            .or_else(|| {
+                let focused_workspace =
+                    self.snapshot.as_deref()?.focused_workspace_id.as_deref()?;
+                rows.iter()
+                    .find(|row| {
+                        matches!(
+                            &row.target,
+                            ClientNavigatorTarget::Workspace {
+                                endpoint_id,
+                                workspace_id,
+                            } if endpoint_id == &self.active_endpoint_id
+                                && workspace_id == focused_workspace
+                        )
+                    })
+                    .map(|row| row.target.clone())
+            });
         self.overlay = Some(ClientShellOverlay::Navigator(navigator));
     }
 
@@ -272,22 +288,28 @@ impl ClientShellState {
             .iter()
             .rposition(|row| !matches!(row.target, ClientNavigatorTarget::Pane { .. }))
             .unwrap_or(selected);
-        let mut destinations = rows.windows(2).enumerate().filter(|(index, pair)| {
-            matches!(pair[0].target, ClientNavigatorTarget::Workspace { .. })
-                && matches!(pair[1].target, ClientNavigatorTarget::Pane { .. })
-                && if forward {
-                    *index > section
-                } else {
-                    *index < section
-                }
+        // Land on the next/previous workspace's first pane, or on its
+        // header when the workspace has no agent pane rows.
+        let headers = rows.iter().enumerate().filter(|(_, row)| {
+            matches!(row.target, ClientNavigatorTarget::Workspace { .. })
         });
-        let destination = if forward {
-            destinations.next()
+        let header = if forward {
+            headers
+                .map(|(index, _)| index)
+                .find(|index| *index > section)
         } else {
-            destinations.next_back()
+            headers
+                .map(|(index, _)| index)
+                .rev()
+                .find(|index| *index < section)
         };
-        if let Some((_, pair)) = destination {
-            navigator.selected = Some(pair[1].target.clone());
+        if let Some(header) = header {
+            let destination = rows
+                .get(header + 1)
+                .is_some_and(|row| matches!(row.target, ClientNavigatorTarget::Pane { .. }))
+                .then_some(header + 1)
+                .unwrap_or(header);
+            navigator.selected = Some(rows[destination].target.clone());
         }
     }
 

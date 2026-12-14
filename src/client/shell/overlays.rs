@@ -738,20 +738,20 @@ fn render_navigator_overlay(
             }
         )
     } else if n.query.is_empty() {
-        " / search agents and terminals".to_owned()
+        " / search agents and workspaces".to_owned()
     } else {
         format!(" / {}", n.query)
     };
-    let terminal_count = rows
+    let agent_count = rows
         .iter()
         .filter(|row| matches!(row.target, ClientNavigatorTarget::Pane { .. }))
         .count();
     let count = format!(
-        "{terminal_count} {}",
-        if terminal_count == 1 {
-            "terminal"
+        "{agent_count} {}",
+        if agent_count == 1 {
+            "agent"
         } else {
-            "terminals"
+            "agents"
         }
     );
     put_text(
@@ -838,7 +838,7 @@ fn render_navigator_overlay(
             body.x,
             body.y,
             body.width,
-            " No matching agents or terminals",
+            " No matching agents",
             Style::default().fg(p.overlay0).bg(p.panel_bg),
         );
     }
@@ -1001,7 +1001,7 @@ fn render_navigator_overlay(
                     rect.right() - columns + 1,
                     rect.y,
                     11,
-                    r.agent.as_deref().unwrap_or("terminal"),
+                    r.agent.as_deref().unwrap_or("agent"),
                     meta_style,
                 );
             }
@@ -1011,11 +1011,7 @@ fn render_navigator_overlay(
                     rect.right() - 11,
                     rect.y,
                     11,
-                    if r.agent.is_some() {
-                        status_text(status)
-                    } else {
-                        "shell"
-                    },
+                    status_text(status),
                     meta_style,
                 );
             }

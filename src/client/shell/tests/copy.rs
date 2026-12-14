@@ -940,7 +940,9 @@ fn copy_search_owns_prompt_repeat_highlights_selection_and_restore() {
 fn navigator_workspace_headings_use_the_active_themes_primary_text() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.config.theme_runtime.auto_switch = false;
-    state.set_snapshot(Box::new(snapshot()));
+    let mut projected = snapshot();
+    projected.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
+    state.set_snapshot(Box::new(projected));
     state.set_pane_surface(surface());
     state.open_navigator_overlay();
     for palette in [
@@ -964,12 +966,13 @@ fn navigator_workspace_headings_use_the_active_themes_primary_text() {
 }
 
 #[test]
-fn navigator_renders_every_terminal_in_workspace_sections() {
+fn navigator_shows_only_agent_panes_in_workspace_sections() {
     let mut snapshot = snapshot();
     snapshot.focused_pane_id = None;
     snapshot.tabs[0].label = "editor".into();
     snapshot.panes[0].label = Some("agent".into());
     snapshot.panes[0].focused = false;
+    snapshot.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
     let mut shell = snapshot.panes[0].clone();
     shell.pane_id = "pane_shell".into();
     shell.label = Some("shell".into());
@@ -1003,6 +1006,7 @@ fn navigator_renders_every_terminal_in_workspace_sections() {
     pane.workspace_id = workspace.workspace_id.clone();
     pane.tab_id = tab.tab_id.clone();
     pane.pane_id = "pane_last".into();
+    snapshot.agents.push(agent_for("pane_last", "ws_2", "tab_last"));
     snapshot.workspaces.push(workspace);
     snapshot.tabs.push(tab);
     snapshot.panes.push(pane);
@@ -1026,10 +1030,10 @@ fn navigator_renders_every_terminal_in_workspace_sections() {
             .collect::<Vec<_>>()
     };
     let visible = visible_rows(&mut state, 30);
-    assert_eq!(visible.len(), 7);
+    assert_eq!(visible.len(), 4);
     for (row, prefix) in visible
         .iter()
-        .zip([" client", " ├─ ", " ├─ ", " ├─ ", " └─ ", " second", " └─ "])
+        .zip([" client", " └─ ", " second", " └─ "])
     {
         assert!(
             row.starts_with(prefix),
@@ -1039,48 +1043,33 @@ fn navigator_renders_every_terminal_in_workspace_sections() {
     for (row, label) in visible.iter().zip([
         "client-shell",
         "editor · agent · 1",
-        "editor · shell · 2",
-        "notes",
-        "logs",
         "second",
         "agent",
     ]) {
         assert!(row.contains(label), "{row:?} should contain {label}");
         assert!(!row.contains("/repo"));
         assert!(!row.contains("──"));
+        assert!(!row.contains("editor · shell"));
+        assert!(!row.contains("notes"));
+        assert!(!row.contains("logs"));
     }
 
-    let Some(ClientShellOverlay::Navigator(navigator)) = state.overlay.as_mut() else {
-        panic!("expected navigator");
-    };
-    navigator.scroll = 2;
-    navigator.selected = Some(ClientNavigatorTarget::Pane {
-        endpoint_id: state.active_endpoint_id.clone(),
-        pane_id: "pane_shell".into(),
-    });
-    let visible = visible_rows(&mut state, 11);
-    assert_eq!(visible.len(), 2);
-    assert!(visible.iter().any(|row| row.contains("editor · shell · 2")));
-    assert!(visible[0].starts_with(" ├─ "));
-    assert!(visible[1].starts_with(" ├─ "));
-
-    // Filtering retains the section and the exact split destination.
+    // Terminal panes are not searchable destinations.
     let Some(ClientShellOverlay::Navigator(navigator)) = state.overlay.as_mut() else {
         panic!("expected navigator");
     };
     navigator.query = "pane_shell".into();
     navigator.scroll = 0;
+    navigator.selected = None;
     let visible = visible_rows(&mut state, 30);
-    assert_eq!(visible.len(), 2);
-    assert!(visible[1].starts_with(" └─ "));
-    assert!(visible.iter().any(|row| row.contains("editor · shell · 2")));
-    assert!(visible.iter().all(|row| !row.contains("second")));
+    assert!(visible.is_empty(), "{visible:?}");
 }
 
 #[test]
 fn navigator_search_matches_non_adjacent_words_without_losing_the_pane_target() {
     let mut projected = snapshot();
     projected.panes[0].label = Some("alpha beta gamma".into());
+    projected.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(projected));
     state.set_pane_surface(surface());
@@ -1236,7 +1225,7 @@ fn navigator_searches_ancestor_context_and_keeps_split_agents_individually_actio
 }
 
 #[test]
-fn navigator_distinguishes_unnamed_terminals_on_numbered_tabs() {
+fn navigator_distinguishes_unnamed_agents_on_numbered_tabs() {
     let mut projected = snapshot();
     for (number, label) in [(2, "2"), (3, "logs")] {
         let mut tab = projected.tabs[0].clone();
@@ -1250,8 +1239,10 @@ fn navigator_distinguishes_unnamed_terminals_on_numbered_tabs() {
         pane.tab_id = tab.tab_id.clone();
         pane.focused = false;
         projected.tabs.push(tab);
+        projected.agents.push(agent_for(&pane.pane_id, "ws_1", &pane.tab_id));
         projected.panes.push(pane);
     }
+    projected.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(projected));
     state.open_navigator_overlay();
@@ -1265,7 +1256,7 @@ fn navigator_distinguishes_unnamed_terminals_on_numbered_tabs() {
         .filter(|row| matches!(row.target, ClientNavigatorTarget::Pane { .. }))
         .map(|row| row.label.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(labels, ["terminal · 1", "terminal · 2", "logs"]);
+    assert_eq!(labels, ["pi · 1", "pi · 2", "logs"]);
 }
 
 #[test]
@@ -1317,6 +1308,8 @@ fn navigator_horizontal_arrows_jump_sections_but_edit_the_search_cursor() {
     sibling.label = Some("other".into());
     sibling.focused = false;
     projected.panes.push(sibling);
+    projected.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
+    projected.agents.push(agent_for("pane_sibling", "ws_1", "tab_1"));
     let mut empty = projected.workspaces[0].clone();
     empty.workspace_id = "ws_empty".into();
     empty.label = "empty".into();
@@ -1342,6 +1335,7 @@ fn navigator_horizontal_arrows_jump_sections_but_edit_the_search_cursor() {
         pane.tab_id = tab.tab_id.clone();
         pane.focused = false;
         projected.panes.push(pane);
+        projected.agents.push(agent_for(id, &last.workspace_id, &tab.tab_id));
     }
     projected.workspaces.push(last);
     projected.tabs.push(tab);
@@ -1367,14 +1361,24 @@ fn navigator_horizontal_arrows_jump_sections_but_edit_the_search_cursor() {
             pane_id: id.into(),
         })
     };
+    let ws_target = |id: &str| {
+        Some(ClientNavigatorTarget::Workspace {
+            endpoint_id: ClientEndpointId::Local,
+            workspace_id: id.into(),
+        })
+    };
     press(&mut state, KeyCode::Left);
     assert_eq!(selected(&state), target("pane_1"));
+    press(&mut state, KeyCode::Right);
+    assert_eq!(selected(&state), ws_target("ws_empty"));
     press(&mut state, KeyCode::Right);
     assert_eq!(selected(&state), target("pane_last"));
     press(&mut state, KeyCode::Down);
     assert_eq!(selected(&state), target("pane_last_sibling"));
     press(&mut state, KeyCode::Right);
     assert_eq!(selected(&state), target("pane_last_sibling"));
+    press(&mut state, KeyCode::Left);
+    assert_eq!(selected(&state), ws_target("ws_empty"));
     press(&mut state, KeyCode::Left);
     assert_eq!(selected(&state), target("pane_1"));
     let Some(ClientShellOverlay::Navigator(navigator)) = state.overlay.as_mut() else {
@@ -1412,11 +1416,13 @@ fn navigator_scrollbar_click_and_drag_scroll_without_opening_a_destination() {
     assert!(state.hits.navigator_scrollbar.is_empty());
 
     let mut projected = snapshot();
+    projected.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
     for index in 2..=60 {
         let mut pane = projected.panes[0].clone();
         pane.pane_id = format!("pane_{index}");
         pane.label = Some(format!("agent {index}"));
         pane.focused = false;
+        projected.agents.push(agent_for(&pane.pane_id, "ws_1", "tab_1"));
         projected.panes.push(pane);
     }
     state.set_snapshot(Box::new(projected));
@@ -1596,6 +1602,11 @@ fn navigator_scale_snapshot(workspaces: usize, tabs: usize, panes: usize) -> Cli
                 pane.pane_id = format!("pane_{w}_{t}_{p}");
                 pane.label = Some(format!("terminal {p}"));
                 pane.focused = w == 0 && t == 0 && p == 0;
+                result.agents.push(agent_for(
+                    &pane.pane_id,
+                    &pane.workspace_id,
+                    &pane.tab_id,
+                ));
                 result.panes.push(pane);
             }
             result.tabs.push(tab);
@@ -1708,7 +1719,9 @@ fn navigator_render_scale_profile() {
 #[test]
 fn navigator_owns_search_mouse_selection_and_stable_target_focus() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
-    state.set_snapshot(Box::new(snapshot()));
+    let mut projected = snapshot();
+    projected.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
+    state.set_snapshot(Box::new(projected));
     state.set_pane_surface(surface());
     let mut open = ClientShellInput::default();
     state.record_binding(
@@ -1727,7 +1740,7 @@ fn navigator_owns_search_mouse_selection_and_stable_target_focus() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(navigator_text.contains("client-shell"));
-    assert!(navigator_text.contains("terminal"));
+    assert!(navigator_text.contains("pi"));
     assert!(!navigator_text.contains("pane 1"));
 
     let search = state.hits.navigator_search;

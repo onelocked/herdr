@@ -361,42 +361,38 @@ pub(super) fn navigator_rows(
                         .get(tab.tab_id.as_str())
                         .map(Vec::as_slice)
                         .unwrap_or_default();
-                    for (index, pane) in tab_panes.iter().enumerate() {
-                        let agent = agents.get(pane.pane_id.as_str()).copied();
-                        let status = agent
-                            .map_or(crate::api::schema::AgentStatus::Unknown, |agent| {
-                                agent.agent_status
-                            });
-                        let agent_kind = agent.and_then(|agent| {
-                            agent.agent.as_deref().or(agent.display_agent.as_deref())
-                        });
-                        let name = pane
-                            .label
+                    let mut agent_index = 0;
+                    for pane in tab_panes.iter() {
+                        // Go To lists agent panes only; workspace headers stay
+                        // so terminal-only workspaces remain switchable.
+                        let Some(agent) = agents.get(pane.pane_id.as_str()).copied() else {
+                            continue;
+                        };
+                        agent_index += 1;
+                        let status = agent.agent_status;
+                        let agent_kind = agent.agent.as_deref().or(agent.display_agent.as_deref());
+                        let name = pane.label.as_deref().or(agent.name.as_deref());
+                        let title = agent
+                            .title
                             .as_deref()
-                            .or_else(|| agent.and_then(|agent| agent.name.as_deref()));
-                        let title = agent.and_then(|agent| {
-                            agent
-                                .title
-                                .as_deref()
-                                .or(agent.terminal_title_stripped.as_deref())
-                        });
+                            .or(agent.terminal_title_stripped.as_deref());
                         let tab_name = (tab.custom_label || tab.label.parse::<usize>().is_err())
                             .then_some(tab.label.as_str());
                         let label = if tab_panes.len() == 1 {
                             match name.or(tab_name).or(title) {
                                 Some(label) => label.to_owned(),
                                 None if multiple_tabs => {
-                                    format!("{} · {}", agent_kind.unwrap_or("terminal"), tab.label)
+                                    format!("{} · {}", agent_kind.unwrap_or("agent"), tab.label)
                                 }
                                 None => workspace.label.clone(),
                             }
                         } else {
-                            let pane_name = name.or(title).or(agent_kind).unwrap_or("terminal");
+                            let pane_name = name.or(title).or(agent_kind).unwrap_or("agent");
                             match tab_name {
                                 Some(tab_name) if tab_name != pane_name => {
-                                    format!("{tab_name} · {pane_name} · {}", index + 1)
+                                    format!("{tab_name} · {pane_name} · {agent_index}")
                                 }
-                                _ => format!("{pane_name} · {}", index + 1),
+                                _ => format!("{pane_name} · {agent_index}"),
                             }
                         };
                         let meta = pane
@@ -411,9 +407,7 @@ pub(super) fn navigator_rows(
                                 || pane.cwd.as_deref().is_some_and(text)
                                 || agent_kind.is_some_and(text)
                                 || title.is_some_and(text)
-                                || agent
-                                    .and_then(|agent| agent.display_agent.as_deref())
-                                    .is_some_and(text)
+                                || agent.display_agent.as_deref().is_some_and(text)
                                 || text(&pane.pane_id))
                         {
                             children.push(ClientNavigatorRow {
