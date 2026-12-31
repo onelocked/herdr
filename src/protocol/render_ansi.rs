@@ -822,7 +822,7 @@ fn write_large_text(writer: &mut impl Write, text: &str) {
         }
         let _ = write!(
             writer,
-            "\x1b]66;s={}:n={}:d={}:w={};{}\x07",
+            "\x1b]66;s={}:n={}:d={}:v=2:w={};{}\x07",
             LARGE_TEXT_S, LARGE_TEXT_N, LARGE_TEXT_D, w, safe
         );
     }
@@ -1297,7 +1297,7 @@ mod tests {
         write_all_cells(&mut output, &frame);
         let text = String::from_utf8(output).unwrap();
         assert!(
-            text.contains("\x1b]66;s=2:n=5:d=8:w=4;NixOS\x07"),
+            text.contains("\x1b]66;s=2:n=5:d=8:v=2:w=4;NixOS\x07"),
             "{text:?}"
         );
         assert_eq!(text.matches("NixOS").count(), 1, "{text:?}");

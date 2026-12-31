@@ -119,23 +119,40 @@ pub(crate) fn promote_large_text_row(
     if x >= right || y >= buffer.area.bottom() {
         return 0;
     }
-    let mut start = None;
-    let mut text = String::new();
-    for cx in x..right {
+    let mut runs = Vec::<(u16, String, Style)>::new();
+    let mut cx = x;
+    while cx < right {
         let cell = &buffer[(cx, y)];
         if !cell.skip && is_large_text_modifier(cell.modifier.bits() as u16) {
-            start.get_or_insert(cx);
-            text.push_str(cell.symbol());
+            let start = cx;
+            let style = cell.style();
+            let mut text = String::new();
+            while cx < right {
+                let cell = &buffer[(cx, y)];
+                if cell.skip || !is_large_text_modifier(cell.modifier.bits() as u16) {
+                    break;
+                }
+                text.push_str(cell.symbol());
+                cx += 1;
+            }
+            runs.push((start, text, style));
+        } else {
+            cx += 1;
         }
     }
-    let Some(start) = start else {
-        return 0;
-    };
-    if text.is_empty() {
+    if runs.is_empty() {
         return 0;
     }
-    let style = buffer[(start, y)].style();
-    put_large_text(buffer, start, y, right.saturating_sub(start), &text, style)
+    let mut placed_until = 0u16;
+    for (index, (start, text, style)) in runs.iter().enumerate() {
+        let next_start = runs.get(index + 1).map_or(right, |(next, _, _)| *next);
+        let max_cells = next_start.saturating_sub(*start);
+        let placed = put_large_text(buffer, *start, y, max_cells, text, *style);
+        if placed > 0 {
+            placed_until = placed_until.max(start.saturating_add(placed));
+        }
+    }
+    placed_until.saturating_sub(x)
 }
 
 #[cfg(test)]

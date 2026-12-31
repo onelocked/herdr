@@ -235,10 +235,13 @@ pub(crate) fn resolved_token_spans(
             ));
         }
         match &token.kind {
-            ResolvedTokenKind::StateIcon => spans.push(Span::styled(
-                state_icon.0.to_string(),
-                apply_token_style(state_icon.1, token.style),
-            )),
+            ResolvedTokenKind::StateIcon => {
+                let mut style = apply_token_style(state_icon.1, token.style);
+                if workspace_scale > 1 {
+                    style = style.add_modifier(crate::protocol::large_text_modifier());
+                }
+                spans.push(Span::styled(state_icon.0.to_string(), style));
+            }
             ResolvedTokenKind::StateText(text) => spans.push(Span::styled(
                 truncate_end(text, budgets[index]),
                 apply_token_style(state_text_style, token.style),

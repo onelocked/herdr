@@ -222,6 +222,10 @@ fn sidebar_renders_spaces_large_when_kitty_supports_it() {
         frame.cells[parent_index].modifier
     ));
     assert!(frame.cells[parent_index + width].skip);
+    let dot_index = usize::from(parent_rect.y) * width + usize::from(parent_rect.x + 1);
+    assert!(crate::protocol::is_large_text_modifier(
+        frame.cells[dot_index].modifier
+    ));
     let child_rect = state.hits.workspaces[1].rect;
     let child = cell_symbol_position(&frame, child_rect, "feature");
     let child_index = usize::from(child.1) * width + usize::from(child.0);
