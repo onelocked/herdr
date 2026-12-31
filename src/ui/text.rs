@@ -90,6 +90,7 @@ pub(crate) fn put_large_text(
     {
         let cell = &mut buffer[(x, y)];
         cell.set_symbol(&text);
+        cell.modifier = ratatui::style::Modifier::empty();
         cell.set_style(style);
         cell.skip = false;
     }
@@ -100,6 +101,7 @@ pub(crate) fn put_large_text(
             }
             let cell = &mut buffer[(cx, cy)];
             cell.set_symbol(" ");
+            cell.modifier = ratatui::style::Modifier::empty();
             cell.set_style(style);
             cell.skip = true;
         }
@@ -165,5 +167,19 @@ mod tests {
 
         assert_eq!(text, "提交 herdr 的反…");
         assert!(display_width(&text) <= 16);
+    }
+
+    #[test]
+    fn put_large_text_never_inherits_cell_modifiers() {
+        let mut buffer = Buffer::empty(ratatui::layout::Rect::new(0, 0, 8, 3));
+        buffer[(0, 0)].modifier =
+            ratatui::style::Modifier::ITALIC | ratatui::style::Modifier::BOLD;
+        buffer[(0, 1)].modifier = ratatui::style::Modifier::ITALIC;
+
+        assert!(put_large_text(&mut buffer, 0, 0, 8, "Hi", Style::default()) > 0);
+
+        assert_eq!(buffer[(0, 0)].modifier, large_text_modifier());
+        assert_eq!(buffer[(0, 1)].modifier, large_text_modifier());
+        assert!(buffer[(0, 1)].skip);
     }
 }

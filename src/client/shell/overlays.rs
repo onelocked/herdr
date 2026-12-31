@@ -227,7 +227,10 @@ fn panel(
     let border = Style::default().fg(c).bg(bg).remove_modifier(Modifier::DIM);
     for y in a.y..a.bottom() {
         for x in a.x..a.right() {
-            b[(x, y)].set_symbol(" ").set_style(background);
+            // Reset the cell completely so pane/sidebar modifiers or skip flags
+            // cannot bleed into overlay content.
+            b[(x, y)] = ratatui::buffer::Cell::new(" ");
+            b[(x, y)].set_style(background);
         }
     }
     for x in a.x..a.right() {
@@ -1390,4 +1393,29 @@ fn render_confirm_close_overlay(
         cursor: None,
         ..OverlayRender::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_clears_inherited_modifiers_and_skip_flags() {
+        let area = Rect::new(0, 0, 4, 3);
+        let mut buffer = Buffer::empty(area);
+        buffer[(1, 1)].modifier = Modifier::ITALIC | Modifier::BOLD;
+        buffer[(1, 1)].skip = true;
+
+        assert!(panel(
+            &mut buffer,
+            area,
+            ratatui::style::Color::Red,
+            ratatui::style::Color::Black,
+        )
+        .is_some());
+
+        assert_eq!(buffer[(1, 1)].modifier, Modifier::empty());
+        assert!(!buffer[(1, 1)].skip);
+        assert_eq!(buffer[(1, 1)].symbol(), " ");
+    }
 }
