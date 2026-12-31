@@ -246,33 +246,6 @@ impl ClientShellState {
         navigator.selected = Some(rows[next].target.clone());
     }
 
-    pub(super) fn scroll_navigator_to(&mut self, scroll: usize, viewport_rows: usize) {
-        let Some(ClientShellOverlay::Navigator(navigator)) = self.overlay.as_mut() else {
-            return;
-        };
-        let rows =
-            render::client_navigator_rows(&self.endpoints, &self.active_endpoint_id, navigator);
-        let viewport_rows = viewport_rows.max(1);
-        // `scroll` arrives as a rendered-line offset (rows + separator
-        // blanks) from the scrollbar metrics; convert to a row index.
-        let target_line = scroll;
-        let max_line = super::aggregate_navigation::navigator_total_lines(&rows)
-            .saturating_sub(viewport_rows);
-        navigator.scroll = super::aggregate_navigation::navigator_row_at_line(
-            &rows,
-            target_line.min(max_line),
-        );
-        let selected =
-            super::aggregate_navigation::navigator_selected_index(&rows, navigator).unwrap_or(0);
-        // Keep the selection in the dragged viewport so rendering does not snap back to it.
-        let last_line = target_line.min(max_line) + viewport_rows - 1;
-        let selected = selected.clamp(
-            navigator.scroll,
-            super::aggregate_navigation::navigator_row_at_line(&rows, last_line),
-        );
-        navigator.selected = rows.get(selected).map(|row| row.target.clone());
-    }
-
     fn move_navigator_workspace(&mut self, forward: bool) {
         let Some(ClientShellOverlay::Navigator(navigator)) = self.overlay.as_mut() else {
             return;
@@ -290,9 +263,10 @@ impl ClientShellState {
             .unwrap_or(selected);
         // Land on the next/previous workspace's first pane, or on its
         // header when the workspace has no agent pane rows.
-        let headers = rows.iter().enumerate().filter(|(_, row)| {
-            matches!(row.target, ClientNavigatorTarget::Workspace { .. })
-        });
+        let headers = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches!(row.target, ClientNavigatorTarget::Workspace { .. }));
         let header = if forward {
             headers
                 .map(|(index, _)| index)

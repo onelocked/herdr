@@ -248,6 +248,7 @@ pub(crate) fn render_sidebar(
                         displayed_workspace_status(snapshot, workspace, state.collapsed_groups),
                         entry.indented,
                         &config.spaces,
+                        config.large_text,
                     )
                     .len()
                     .max(1)
@@ -304,7 +305,13 @@ pub(crate) fn render_sidebar(
             continue;
         };
         let status = displayed_workspace_status(snapshot, workspace, state.collapsed_groups);
-        let rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
+        let rows = workspace_rows(
+            workspace,
+            status,
+            entry.indented,
+            &config.spaces,
+            config.large_text,
+        );
         let row_height = (rows.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
         if y.saturating_add(row_height) > body.bottom() {
             break;
@@ -333,6 +340,7 @@ pub(crate) fn render_sidebar(
             state.selected_workspace_id.is_some(),
             dragged,
             palette,
+            config.large_text,
         );
         let group_toggle = render_parent_group_toggle(
             buffer,
@@ -677,6 +685,7 @@ pub(in crate::client::shell) fn workspace_rows(
     status: crate::api::schema::AgentStatus,
     indented: bool,
     config: &SpacesSidebarConfig,
+    large_text: bool,
 ) -> Vec<Vec<crate::ui::ResolvedToken>> {
     let label = if indented && !workspace.custom_label {
         workspace
@@ -688,7 +697,7 @@ pub(in crate::client::shell) fn workspace_rows(
         &workspace.label
     };
     let token_values = workspace.tokens.iter().cloned().collect::<HashMap<_, _>>();
-    crate::ui::sidebar_space_rows(
+    let mut rows = crate::ui::sidebar_space_rows(
         config,
         crate::ui::SpaceTokenContext {
             workspace: label,
@@ -698,7 +707,16 @@ pub(in crate::client::shell) fn workspace_rows(
             tokens: &token_values,
             suppress_git_details: indented,
         },
-    )
+    );
+    if large_text && !indented {
+        if let Some(index) = rows.iter().position(|row| {
+            row.iter()
+                .any(|token| matches!(token.kind, crate::ui::ResolvedTokenKind::Workspace(_)))
+        }) {
+            rows.insert(index + 1, Vec::new());
+        }
+    }
+    rows
 }
 
 pub(in crate::client::shell) fn render_workspace_rows(
@@ -713,11 +731,16 @@ pub(in crate::client::shell) fn render_workspace_rows(
     navigating: bool,
     dragged: bool,
     palette: &Palette,
+    large_text: bool,
 ) {
+    let mut big_row_done = false;
     for (row_index, row) in rows.iter().enumerate() {
         let y = area.y + row_index as u16;
         if y >= area.bottom() {
             break;
+        }
+        if row.is_empty() {
+            continue;
         }
         let mut x = area.x;
         if entry.indented {
@@ -745,6 +768,16 @@ pub(in crate::client::shell) fn render_workspace_rows(
         } else {
             x = x.saturating_add(3);
         }
+        let is_big_row = large_text
+            && !entry.indented
+            && !big_row_done
+            && row
+                .iter()
+                .any(|token| matches!(token.kind, crate::ui::ResolvedTokenKind::Workspace(_)));
+        let use_big = is_big_row && y.saturating_add(1) < area.bottom();
+        if is_big_row {
+            big_row_done = true;
+        }
         let highlighted = focused || dragged;
         let workspace_style = Style::default()
             .fg(if highlighted {
@@ -752,7 +785,7 @@ pub(in crate::client::shell) fn render_workspace_rows(
             } else {
                 palette.subtext0
             })
-            .add_modifier(if highlighted {
+            .add_modifier(if highlighted || !entry.indented {
                 Modifier::BOLD
             } else {
                 Modifier::empty()
@@ -774,11 +807,39 @@ pub(in crate::client::shell) fn render_workspace_rows(
             Style::default().fg(palette.overlay1),
             palette,
             area.right().saturating_sub(2).saturating_sub(x) as usize,
+            if use_big { 2 } else { 1 },
         );
         Paragraph::new(Line::from(spans)).render(
             Rect::new(x, y, area.right().saturating_sub(2).saturating_sub(x), 1),
             buffer,
         );
+        if use_big
+            && crate::ui::promote_large_text_row(
+                buffer,
+                x,
+                y,
+                area.right().saturating_sub(2),
+            ) == 0
+        {
+            let spans = crate::ui::resolved_token_spans(
+                row,
+                (
+                    status_icon(status, indicators),
+                    Style::default().fg(status_color(status, palette)),
+                ),
+                Style::default().fg(status_color(status, palette)),
+                workspace_style,
+                secondary_style,
+                Style::default().fg(palette.overlay1),
+                palette,
+                area.right().saturating_sub(2).saturating_sub(x) as usize,
+                1,
+            );
+            Paragraph::new(Line::from(spans)).render(
+                Rect::new(x, y, area.right().saturating_sub(2).saturating_sub(x), 1),
+                buffer,
+            );
+        }
     }
 
     let background = if selected {

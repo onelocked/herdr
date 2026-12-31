@@ -681,6 +681,17 @@ impl ClientShellState {
     /// Hit-test order determines which overlapping control receives the event;
     /// the sidebar toggle takes precedence over the agent scrollbar beneath it.
     pub(super) fn handle_mouse(&mut self, mouse: MouseEvent, outcome: &mut ClientShellInput) {
+        // The Go To picker is keyboard-only; ignore mouse events while it is open.
+        if matches!(self.overlay, Some(ClientShellOverlay::Navigator(_))) {
+            if matches!(mouse.kind, MouseEventKind::Up(_)) {
+                self.pane_mouse_gesture = None;
+                self.chrome_drag = None;
+                self.url_click_consumes_until_up = false;
+                self.workspace_press = None;
+                self.tab_press = None;
+            }
+            return;
+        }
         self.update_link_hover(mouse, outcome);
         let point = (mouse.column, mouse.row);
         if self.mode == ClientShellMode::Navigate
@@ -1062,22 +1073,6 @@ impl ClientShellState {
                     }
                     return;
                 }
-                Some(ClientChromeDrag::NavigatorScrollbar { grab_row_offset }) => {
-                    if let Some(metrics) = self.hits.navigator_scroll_metrics {
-                        let offset = crate::ui::scrollbar_offset_from_drag_row(
-                            metrics,
-                            self.hits.navigator_scrollbar,
-                            mouse.row,
-                            *grab_row_offset,
-                        );
-                        self.scroll_navigator_to(
-                            metrics.max_offset_from_bottom.saturating_sub(offset),
-                            metrics.viewport_rows,
-                        );
-                        outcome.repaint = true;
-                    }
-                    return;
-                }
                 Some(ClientChromeDrag::HelpScrollbar { grab_row_offset }) => {
                     if let (Some(metrics), Some(ClientShellOverlay::Help(help))) =
                         (self.hits.help_scroll_metrics, self.overlay.as_mut())
@@ -1363,7 +1358,6 @@ impl ClientShellState {
                     ClientChromeDrag::WorkspaceScrollbar { .. }
                     | ClientChromeDrag::AgentScrollbar { .. }
                     | ClientChromeDrag::HelpScrollbar { .. }
-                    | ClientChromeDrag::NavigatorScrollbar { .. }
                     | ClientChromeDrag::ProductAnnouncementScrollbar { .. }
                     | ClientChromeDrag::ReleaseNotesScrollbar { .. } => {}
                 }
@@ -1636,79 +1630,6 @@ impl ClientShellState {
                         self.overlay = None;
                         outcome.repaint = true;
                     }
-                }
-                _ => {}
-            }
-            return;
-        }
-        if matches!(self.overlay, Some(ClientShellOverlay::Navigator(_))) {
-            let row_hit = self
-                .hits
-                .navigator_rows
-                .iter()
-                .find(|(rect, _)| super::contains(*rect, point))
-                .cloned();
-            match mouse.kind {
-                MouseEventKind::Moved => {
-                    if let Some((_, target)) = row_hit {
-                        if let Some(ClientShellOverlay::Navigator(navigator)) =
-                            self.overlay.as_mut()
-                        {
-                            navigator.selected = Some(target);
-                        }
-                        outcome.repaint = true;
-                    }
-                }
-                MouseEventKind::Down(MouseButton::Left) => {
-                    if super::contains(self.hits.navigator_scrollbar, point) {
-                        if let Some(metrics) = self.hits.navigator_scroll_metrics {
-                            if let Some(grab_row_offset) = crate::ui::scrollbar_thumb_grab_offset(
-                                metrics,
-                                self.hits.navigator_scrollbar,
-                                mouse.row,
-                            ) {
-                                self.chrome_drag =
-                                    Some(ClientChromeDrag::NavigatorScrollbar { grab_row_offset });
-                            } else {
-                                let offset = crate::ui::scrollbar_offset_from_row(
-                                    metrics,
-                                    self.hits.navigator_scrollbar,
-                                    mouse.row,
-                                );
-                                self.scroll_navigator_to(
-                                    metrics.max_offset_from_bottom.saturating_sub(offset),
-                                    metrics.viewport_rows,
-                                );
-                                outcome.repaint = true;
-                            }
-                        }
-                    } else if super::contains(self.hits.navigator_search, point) {
-                        if let Some(ClientShellOverlay::Navigator(navigator)) =
-                            self.overlay.as_mut()
-                        {
-                            navigator.search_focused = true;
-                            navigator.filter = None;
-                        }
-                        outcome.repaint = true;
-                    } else if let Some((_, target)) = row_hit {
-                        if let Some(ClientShellOverlay::Navigator(navigator)) =
-                            self.overlay.as_mut()
-                        {
-                            navigator.selected = Some(target);
-                        }
-                        self.accept_navigator_selection(outcome);
-                    } else if !super::contains(self.hits.navigator_popup, point) {
-                        self.overlay = None;
-                        outcome.repaint = true;
-                    }
-                }
-                MouseEventKind::ScrollUp => {
-                    self.move_navigator_selection(-3);
-                    outcome.repaint = true;
-                }
-                MouseEventKind::ScrollDown => {
-                    self.move_navigator_selection(3);
-                    outcome.repaint = true;
                 }
                 _ => {}
             }

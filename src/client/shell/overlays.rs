@@ -10,11 +10,6 @@ pub(crate) struct OverlayRender {
     pub(crate) primary: Rect,
     pub(crate) clear: Rect,
     pub(crate) cancel: Rect,
-    pub(crate) navigator_popup: Rect,
-    pub(crate) navigator_search: Rect,
-    pub(crate) navigator_rows: Vec<(Rect, ClientNavigatorTarget)>,
-    pub(crate) navigator_scrollbar: Rect,
-    pub(crate) navigator_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(crate) worktree_search: Rect,
     pub(crate) worktree_rows: Vec<(Rect, usize)>,
     pub(crate) help_popup: Rect,
@@ -41,6 +36,7 @@ pub(crate) fn render_client_overlay(
     active_endpoint_id: &ClientEndpointId,
     k: &LiveKeybindConfig,
     p: &Palette,
+    large_text: bool,
 ) -> Option<OverlayRender> {
     if !matches!(
         o,
@@ -65,7 +61,7 @@ pub(crate) fn render_client_overlay(
         ClientShellOverlay::ConfirmClose(v) => render_confirm_close_overlay(b, v, p),
         ClientShellOverlay::Help(v) => render_help_overlay(b, v, k, p),
         ClientShellOverlay::Navigator(v) => {
-            render_navigator_overlay(b, v, endpoints, active_endpoint_id, p)
+            render_navigator_overlay(b, v, endpoints, active_endpoint_id, p, large_text)
         }
         ClientShellOverlay::Settings(v) => {
             settings_overlay::render_settings_overlay(b, v, s.integration_updates_available, p)
@@ -227,11 +223,15 @@ fn panel(
     if a.width < 2 || a.height < 2 {
         return None;
     }
+    crate::ui::clear_large_text_intersecting(b, a);
     let background = Style::default().bg(bg).remove_modifier(Modifier::DIM);
     let border = Style::default().fg(c).bg(bg).remove_modifier(Modifier::DIM);
     for y in a.y..a.bottom() {
         for x in a.x..a.right() {
-            b[(x, y)].set_symbol(" ").set_style(background);
+            // Reset the cell completely so pane/sidebar modifiers or skip flags
+            // cannot bleed into overlay content.
+            b[(x, y)] = ratatui::buffer::Cell::new(" ");
+            b[(x, y)].set_style(background);
         }
     }
     for x in a.x..a.right() {
@@ -685,9 +685,6 @@ fn render_rename_overlay(
         primary: *save,
         clear: *clear,
         cancel: *cancel,
-        navigator_popup: Rect::default(),
-        navigator_search: Rect::default(),
-        navigator_rows: Vec::new(),
         worktree_search: Rect::default(),
         worktree_rows: Vec::new(),
         cursor,
@@ -701,6 +698,7 @@ fn render_navigator_overlay(
     endpoints: &[ClientShellEndpoint],
     active_endpoint_id: &ClientEndpointId,
     p: &Palette,
+    large_text: bool,
 ) -> Option<OverlayRender> {
     let a = b.area;
     let width = a.width.saturating_sub(4).min(116);
@@ -748,11 +746,7 @@ fn render_navigator_overlay(
         .count();
     let count = format!(
         "{agent_count} {}",
-        if agent_count == 1 {
-            "agent"
-        } else {
-            "agents"
-        }
+        if agent_count == 1 { "agent" } else { "agents" }
     );
     put_text(
         b,
@@ -796,42 +790,55 @@ fn render_navigator_overlay(
     );
     let body = Rect::new(i.x, i.y + 2, i.width, i.height.saturating_sub(5));
     let selected = super::aggregate_navigation::navigator_selected_index(&rows, n).unwrap_or(0);
-    // Scrollbar and reveal math run in rendered lines (rows + separator
-    // blanks); `scroll` itself stays a row index.
-    let total_lines = super::aggregate_navigation::navigator_total_lines(&rows);
-    let max = total_lines.saturating_sub(body.height as usize);
-    let mut separator_prefix = Vec::with_capacity(rows.len());
-    let mut separators = 0;
-    for row in &rows {
-        separators += usize::from(row.separator_before);
-        separator_prefix.push(separators);
-    }
-    let mut scroll = n
-        .scroll
-        .max(selected.saturating_sub(body.height.saturating_sub(1) as usize))
-        .min(selected)
-        .min(max);
-    while scroll < selected {
-        let separators_between = separator_prefix[selected] - separator_prefix[scroll];
-        if selected - scroll + separators_between < body.height as usize {
-            break;
-        }
-        scroll += 1;
-    }
-    let scroll_lines = if scroll == 0 {
-        0
-    } else {
-        scroll + separator_prefix[scroll - 1] - separator_prefix[0]
+    let is_big_row = |row: &ClientNavigatorRow| {
+        large_text
+            && matches!(row.target, ClientNavigatorTarget::Workspace { .. })
+            && !row.linked
     };
+    let row_height = |row: &ClientNavigatorRow| if is_big_row(row) { 2usize } else { 1usize };
+    let mut row_top = Vec::with_capacity(rows.len());
+    let mut total_lines = 0usize;
+    for (index, row) in rows.iter().enumerate() {
+        if index > 0 && row.separator_before {
+            total_lines += 1;
+        }
+        row_top.push(total_lines);
+        total_lines += row_height(row);
+    }
+    let body_rows = usize::from(body.height);
+    let max = total_lines.saturating_sub(body_rows);
+    let mut scroll = n.scroll.min(max);
+    if let Some(selected_row) = rows.get(selected) {
+        let selected_top = row_top[selected];
+        let selected_bottom = selected_top + row_height(selected_row);
+        if selected_bottom > scroll + body_rows {
+            scroll = selected_bottom.saturating_sub(body_rows);
+        }
+        if selected_top < scroll {
+            scroll = selected_top;
+        }
+        scroll = scroll.min(max);
+        // Keep the viewport starting on a row boundary so a two-line space
+        // heading is never rendered half-clipped.
+        if let Some(next_top) = row_top
+            .iter()
+            .copied()
+            .filter(|&top| top >= scroll && top <= selected_top)
+            .min()
+        {
+            if selected_bottom <= next_top + body_rows {
+                scroll = next_top.min(max);
+            }
+        }
+    }
     let metrics = crate::pane::ScrollMetrics {
-        offset_from_bottom: max.saturating_sub(scroll_lines),
+        offset_from_bottom: max.saturating_sub(scroll),
         max_offset_from_bottom: max,
-        viewport_rows: usize::from(body.height),
+        viewport_rows: body_rows,
     };
     let scrollbar =
         (max > 0 && body.width > 1).then_some(Rect::new(body.right() - 1, body.y, 1, body.height));
     let row_width = body.width.saturating_sub(u16::from(scrollbar.is_some()));
-    let mut row_hits = Vec::new();
     if rows.is_empty() {
         put_text(
             b,
@@ -861,22 +868,21 @@ fn render_navigator_overlay(
     for (ix, row) in rows.iter().enumerate() {
         let depth = usize::from(row.depth);
         if depth >= 2 {
-            linked_ancestor[ix] =
-                last_at_depth[depth - 1].filter(|&a| rows[a].linked);
+            linked_ancestor[ix] = last_at_depth[depth - 1].filter(|&a| rows[a].linked);
         }
         last_at_depth[depth] = Some(ix);
     }
-    let mut cursor_y = body.y;
-    for (ix, r) in rows.iter().enumerate().skip(scroll) {
-        if r.separator_before && cursor_y > body.y {
-            cursor_y += 1;
+    for (ix, r) in rows.iter().enumerate() {
+        let height = row_height(r);
+        let top = row_top[ix];
+        if top.saturating_add(height) <= scroll || top < scroll {
+            continue;
         }
-        if cursor_y >= body.y + body.height {
+        let offset = top - scroll;
+        if offset >= body_rows || offset + height > body_rows {
             break;
         }
-        let rect = Rect::new(body.x, cursor_y, row_width, 1);
-        cursor_y += 1;
-        row_hits.push((rect, r.target.clone()));
+        let rect = Rect::new(body.x, body.y + offset as u16, row_width, height as u16);
         let st = if r.stale {
             Style::default()
                 .fg(p.overlay0)
@@ -902,6 +908,7 @@ fn render_navigator_overlay(
                 )
                 .bg(p.panel_bg)
         };
+        let is_big = is_big_row(r);
         let is_pane = matches!(r.target, ClientNavigatorTarget::Pane { .. });
         let is_branch = is_pane || r.linked;
         let connector = if !is_branch {
@@ -918,11 +925,17 @@ fn render_navigator_overlay(
         let status = r.status.map(status_dot).unwrap_or_default();
         let status_separator = if status.is_empty() { "" } else { " " };
         let label = format!("{indent}{current}{status}{status_separator}{}", r.label);
-        let st = if r.status.is_none() {
+        // Spaces/workspaces stand out in bold when large text is unavailable;
+        // nested worktrees stay regular.
+        let mut st = if !is_big && r.status.is_none() && !r.linked {
             st.add_modifier(Modifier::BOLD)
         } else {
             st
         };
+        if is_big {
+            st = st.remove_modifier(Modifier::BOLD);
+            st.sub_modifier = Modifier::empty();
+        }
         b.set_style(rect, st);
         let columns = if r.status.is_some() {
             if rect.width >= 64 {
@@ -935,85 +948,102 @@ fn render_navigator_overlay(
         } else {
             0
         };
-        put_text(
-            b,
-            rect.x,
-            rect.y,
-            rect.width.saturating_sub(columns),
-            &label,
-            st,
-        );
-        if is_branch {
+        if is_big {
+            let start_x = rect.x.saturating_add(padding);
+            let meta_width = if r.meta.is_empty() {
+                0
+            } else {
+                u16::try_from(display_width(&r.meta).saturating_add(1)).unwrap_or(u16::MAX)
+            };
+            let max_cells = rect
+                .right()
+                .saturating_sub(meta_width)
+                .saturating_sub(start_x);
+            let big_style = st;
+            if crate::ui::put_large_text(b, start_x, rect.y, max_cells, &r.label, big_style) == 0 {
+                put_text(b, rect.x, rect.y, rect.width, &label, st);
+            }
+        } else {
             put_text(
                 b,
-                connector_x,
+                rect.x,
                 rect.y,
-                rect.right().saturating_sub(connector_x).min(2),
-                connector,
-                if r.stale || ix == selected {
+                rect.width.saturating_sub(columns),
+                &label,
+                st,
+            );
+            if is_branch {
+                put_text(
+                    b,
+                    connector_x,
+                    rect.y,
+                    rect.right().saturating_sub(connector_x).min(2),
+                    connector,
+                    if r.stale || ix == selected {
+                        st
+                    } else {
+                        st.fg(p.overlay0)
+                    },
+                );
+            }
+            if is_pane {
+                if let Some(ancestor) = linked_ancestor[ix] {
+                    if not_last[ancestor] {
+                        put_text(
+                            b,
+                            rect.x + padding.saturating_sub(2),
+                            rect.y,
+                            1,
+                            "│",
+                            if r.stale || ix == selected {
+                                st
+                            } else {
+                                st.fg(p.overlay0)
+                            },
+                        );
+                    }
+                }
+            }
+            if let Some(status) = r.status {
+                let prefix = format!("{indent}{current}");
+                let status_style = if r.stale || ix == selected {
+                    st
+                } else {
+                    Style::default().fg(status_color(status, p)).bg(p.panel_bg)
+                };
+                put_text(
+                    b,
+                    rect.x.saturating_add(display_width(&prefix)),
+                    rect.y,
+                    display_width(status_dot(status)),
+                    status_dot(status),
+                    status_style,
+                );
+                let meta_style = if r.stale || ix == selected {
                     st
                 } else {
                     st.fg(p.overlay0)
-                },
-            );
-        }
-        if is_pane {
-            if let Some(ancestor) = linked_ancestor[ix] {
-                if not_last[ancestor] {
+                };
+                if columns > 0 {
                     put_text(
                         b,
-                        rect.x + padding.saturating_sub(2),
+                        rect.right() - columns + 1,
                         rect.y,
-                        1,
-                        "│",
-                        if r.stale || ix == selected {
-                            st
-                        } else {
-                            st.fg(p.overlay0)
-                        },
+                        11,
+                        r.agent.as_deref().unwrap_or("agent"),
+                        meta_style,
                     );
                 }
-            }
-        }
-        if let Some(status) = r.status {
-            let prefix = format!("{indent}{current}");
-            let status_style = if r.stale || ix == selected {
-                st
-            } else {
-                Style::default().fg(status_color(status, p)).bg(p.panel_bg)
-            };
-            put_text(
-                b,
-                rect.x.saturating_add(display_width(&prefix)),
-                rect.y,
-                display_width(status_dot(status)),
-                status_dot(status),
-                status_style,
-            );
-            let meta_style = if r.stale || ix == selected {
-                st
-            } else {
-                st.fg(p.overlay0)
-            };
-            if columns > 0 {
-                put_text(
-                    b,
-                    rect.right() - columns + 1,
-                    rect.y,
-                    11,
-                    r.agent.as_deref().unwrap_or("agent"),
-                    meta_style,
-                );
-            }
-            if columns == 24 {
-                put_text(
-                    b,
-                    rect.right() - 11,
-                    rect.y,
-                    11,
-                    status_text(status),
-                    meta_style,
-                );
+                if columns == 24 {
+                    put_text(
+                        b,
+                        rect.right() - 11,
+                        rect.y,
+                        11,
+                        status_text(status),
+                        meta_style,
+                    );
+                }
             }
         }
         let machine_status = match &r.target {
@@ -1044,14 +1074,18 @@ fn render_navigator_overlay(
             };
             put_right_text(b, rect, rect.y, &signal, signal_style);
         } else if r.status.is_none() && !r.meta.is_empty() {
-            let label_width = display_width(&label).min(rect.width);
-            let meta = Rect::new(
-                rect.x.saturating_add(label_width).saturating_add(1),
-                rect.y,
-                rect.width.saturating_sub(label_width.saturating_add(1)),
-                1,
-            );
-            put_right_text(b, meta, rect.y, &r.meta, st)
+            if is_big {
+                put_right_text(b, rect, rect.y, &r.meta, st);
+            } else {
+                let label_width = display_width(&label).min(rect.width);
+                let meta = Rect::new(
+                    rect.x.saturating_add(label_width).saturating_add(1),
+                    rect.y,
+                    rect.width.saturating_sub(label_width.saturating_add(1)),
+                    1,
+                );
+                put_right_text(b, meta, rect.y, &r.meta, st)
+            }
         }
     }
     if let Some(track) = scrollbar {
@@ -1092,11 +1126,6 @@ fn render_navigator_overlay(
         primary: Rect::default(),
         clear: Rect::default(),
         cancel: Rect::default(),
-        navigator_popup: q,
-        navigator_search: Rect::new(i.x, i.y, i.width, 1),
-        navigator_rows: row_hits,
-        navigator_scrollbar: scrollbar.unwrap_or_default(),
-        navigator_scroll_metrics: Some(metrics),
         worktree_search: Rect::default(),
         worktree_rows: Vec::new(),
         cursor,
@@ -1360,12 +1389,34 @@ fn render_confirm_close_overlay(
         primary: *ok,
         clear: Rect::default(),
         cancel: *cancel,
-        navigator_popup: Rect::default(),
-        navigator_search: Rect::default(),
-        navigator_rows: Vec::new(),
         worktree_search: Rect::default(),
         worktree_rows: Vec::new(),
         cursor: None,
         ..OverlayRender::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_clears_inherited_modifiers_and_skip_flags() {
+        let area = Rect::new(0, 0, 4, 3);
+        let mut buffer = Buffer::empty(area);
+        buffer[(1, 1)].modifier = Modifier::ITALIC | Modifier::BOLD;
+        buffer[(1, 1)].skip = true;
+
+        assert!(panel(
+            &mut buffer,
+            area,
+            ratatui::style::Color::Red,
+            ratatui::style::Color::Black,
+        )
+        .is_some());
+
+        assert_eq!(buffer[(1, 1)].modifier, Modifier::empty());
+        assert!(!buffer[(1, 1)].skip);
+        assert_eq!(buffer[(1, 1)].symbol(), " ");
+    }
 }

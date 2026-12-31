@@ -188,6 +188,37 @@ fn cell_symbol_position(frame: &FrameData, area: Rect, needle: &str) -> (u16, u1
     panic!("symbol {needle:?} not found in {area:?}: {visible:?}");
 }
 
+/// Outer popup rect the Go To overlay uses for a composed frame.
+fn navigator_popup_rect(frame: &FrameData) -> Rect {
+    let width = frame.width.saturating_sub(4).min(116);
+    let height = frame.height.saturating_sub(2).min(42);
+    Rect::new(
+        (frame.width - width) / 2,
+        (frame.height - height) / 2,
+        width,
+        height,
+    )
+}
+
+/// Non-empty rendered rows inside the Go To popup body.
+fn navigator_body_rows(frame: &FrameData) -> Vec<String> {
+    let popup = navigator_popup_rect(frame);
+    let rows = frame_rows(frame);
+    (popup.y + 3..popup.bottom().saturating_sub(4))
+        .map(|y| {
+            rows[y as usize]
+                .chars()
+                .skip((popup.x + 1) as usize)
+                .take(popup.width.saturating_sub(2) as usize)
+                .collect::<String>()
+        })
+        .filter(|line| {
+            let content = line.trim();
+            !content.is_empty() && !content.starts_with("No matching")
+        })
+        .collect()
+}
+
 fn pane_scroll_result(
     offset_from_bottom: u64,
     max_offset_from_bottom: u64,

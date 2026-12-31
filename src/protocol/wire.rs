@@ -1576,6 +1576,18 @@ fn u32_to_color(val: u32) -> ratatui::style::Color {
 const UNDERLINE_STYLE_SHIFT: u16 = 12;
 const UNDERLINE_STYLE_MASK: u16 = 0xF000;
 
+/// Herdr-local modifier bit marking the first cell of a Kitty OSC 66 large-text
+/// run. Only client shell frames use it; it is never sent over the wire.
+pub(crate) const LARGE_TEXT_MODIFIER_BIT: u16 = 1 << 9;
+
+pub(crate) fn large_text_modifier() -> ratatui::style::Modifier {
+    ratatui::style::Modifier::from_bits_retain(LARGE_TEXT_MODIFIER_BIT)
+}
+
+pub(crate) fn is_large_text_modifier(bits: u16) -> bool {
+    bits & LARGE_TEXT_MODIFIER_BIT != 0
+}
+
 /// Converts a ratatui `Modifier` bitmask to a u16 for wire transport.
 pub(crate) fn modifier_to_u16(modifier: ratatui::style::Modifier) -> u16 {
     modifier.bits()
@@ -1595,7 +1607,7 @@ pub(crate) fn modifier_with_underline_style(
 
 /// Converts a u16 back to a ratatui `Modifier`.
 fn u16_to_modifier(val: u16) -> ratatui::style::Modifier {
-    ratatui::style::Modifier::from_bits_truncate(val & !UNDERLINE_STYLE_MASK)
+    ratatui::style::Modifier::from_bits_retain(val & !UNDERLINE_STYLE_MASK)
 }
 
 // ---------------------------------------------------------------------------

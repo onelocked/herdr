@@ -952,17 +952,146 @@ fn navigator_workspace_headings_use_the_active_themes_primary_text() {
     ] {
         state.config.palette = palette;
         let frame = state.compose(106, 30).expect("navigator");
-        let (rect, _) = state
-            .hits
-            .navigator_rows
-            .iter()
-            .find(|(_, target)| matches!(target, ClientNavigatorTarget::Workspace { .. }))
-            .expect("workspace heading");
-        let position = cell_symbol_position(&frame, *rect, "client-shell");
+        let popup = navigator_popup_rect(&frame);
+        let position = cell_symbol_position(&frame, popup, "client-shell");
         let buffer = frame.to_ratatui_buffer().expect("buffer");
         assert_eq!(buffer[position].fg, state.config.palette.text);
         assert!(buffer[position].modifier.contains(Modifier::BOLD));
     }
+}
+
+#[test]
+fn navigator_bolds_spaces_and_keeps_worktrees_regular() {
+    let mut projected = snapshot();
+    projected.workspaces[0].worktree = Some(ClientShellWorktree {
+        key: "repo".into(),
+        label: "repo".into(),
+        is_linked_worktree: false,
+    });
+    projected.workspaces.push(ClientShellWorkspace {
+        workspace_id: "ws_2".into(),
+        active_tab_id: "tab_ws2".into(),
+        new_workspace_cwd: "/repo/feature".into(),
+        number: 2,
+        label: "repo-feature".into(),
+        custom_label: false,
+        branch: Some("worktree/feature".into()),
+        git_ahead_behind: None,
+        tokens: Vec::new(),
+        worktree: Some(ClientShellWorktree {
+            key: "repo".into(),
+            label: "repo".into(),
+            is_linked_worktree: true,
+        }),
+        focused: false,
+        agent_status: AgentStatus::Idle,
+    });
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    state.open_navigator_overlay();
+    let frame = state.compose(106, 30).expect("navigator");
+    let popup = navigator_popup_rect(&frame);
+    let buffer = frame.to_ratatui_buffer().expect("buffer");
+    let space = cell_symbol_position(&frame, popup, "client-shell");
+    assert!(buffer[space].modifier.contains(Modifier::BOLD));
+    let worktree = cell_symbol_position(&frame, popup, "repo-feature");
+    assert!(!buffer[worktree].modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn navigator_renders_spaces_large_when_kitty_supports_it() {
+    let mut projected = snapshot();
+    projected.workspaces[0].worktree = Some(ClientShellWorktree {
+        key: "repo".into(),
+        label: "repo".into(),
+        is_linked_worktree: false,
+    });
+    projected.workspaces.push(ClientShellWorkspace {
+        workspace_id: "ws_2".into(),
+        active_tab_id: "tab_ws2".into(),
+        new_workspace_cwd: "/repo/feature".into(),
+        number: 2,
+        label: "repo-feature".into(),
+        custom_label: false,
+        branch: Some("worktree/feature".into()),
+        git_ahead_behind: None,
+        tokens: Vec::new(),
+        worktree: Some(ClientShellWorktree {
+            key: "repo".into(),
+            label: "repo".into(),
+            is_linked_worktree: true,
+        }),
+        focused: false,
+        agent_status: AgentStatus::Idle,
+    });
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.config.large_text = true;
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    state.open_navigator_overlay();
+    let frame = state.compose(180, 40).expect("navigator");
+    let width = usize::from(frame.width);
+    let popup = navigator_popup_rect(&frame);
+    let space = cell_symbol_position(&frame, popup, "client-shell");
+    let space_index = usize::from(space.1) * width + usize::from(space.0);
+    assert_eq!(frame.cells[space_index].symbol, "client-shell");
+    assert!(crate::protocol::is_large_text_modifier(
+        frame.cells[space_index].modifier
+    ));
+    assert!(frame.cells[space_index + width].skip);
+    let bold_and_italic = crate::protocol::modifier_to_u16(Modifier::BOLD | Modifier::ITALIC);
+    assert_eq!(frame.cells[space_index].modifier & bold_and_italic, 0);
+    let sidebar = Rect::new(0, 0, 26, 40);
+    let sidebar_space = cell_symbol_position(&frame, sidebar, "client-shell");
+    let sidebar_index =
+        usize::from(sidebar_space.1) * width + usize::from(sidebar_space.0);
+    assert_eq!(frame.cells[sidebar_index].symbol, "client-shell");
+    assert!(crate::protocol::is_large_text_modifier(
+        frame.cells[sidebar_index].modifier
+    ));
+    assert!(frame.cells[sidebar_index + width].skip);
+    let worktree = cell_symbol_position(&frame, popup, "repo-feature");
+    let worktree_index = usize::from(worktree.1) * width + usize::from(worktree.0);
+    assert!(!frame.cells[worktree_index].skip);
+    assert!(!crate::protocol::is_large_text_modifier(
+        frame.cells[worktree_index].modifier
+    ));
+    assert!(worktree.1 >= space.1 + 2);
+}
+
+#[test]
+fn navigator_popup_border_survives_sidebar_large_text_in_full_and_diff_redraws() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.config.large_text = true;
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    let base = state.compose(106, 46).expect("base frame").frame;
+    state.open_navigator_overlay();
+    let composed = state.compose(106, 46).expect("navigator frame");
+    let popup = navigator_popup_rect(&composed);
+    assert_eq!((popup.x, popup.y), (2, 2));
+    let width = usize::from(composed.width);
+    let corner_index = usize::from(popup.y) * width + usize::from(popup.x);
+    assert_eq!(composed.cells[corner_index].symbol, "┌");
+    assert!(!composed.cells[corner_index].skip);
+    assert!(!crate::protocol::is_large_text_modifier(
+        composed.cells[corner_index].modifier
+    ));
+
+    let full = crate::protocol::render_ansi::BlitEncoder::new().encode(&composed.frame, true);
+    assert!(
+        String::from_utf8_lossy(&full.bytes).contains('┌'),
+        "full redraw must draw the Go To border"
+    );
+    let mut encoder = crate::protocol::render_ansi::BlitEncoder::new();
+    let initial = encoder.encode(&base, false);
+    encoder.commit(base, initial);
+    let diff = encoder.encode(&composed.frame, false);
+    assert!(
+        String::from_utf8_lossy(&diff.bytes).contains('┌'),
+        "diff redraw must draw the Go To border"
+    );
 }
 
 #[test]
@@ -1006,7 +1135,9 @@ fn navigator_shows_only_agent_panes_in_workspace_sections() {
     pane.workspace_id = workspace.workspace_id.clone();
     pane.tab_id = tab.tab_id.clone();
     pane.pane_id = "pane_last".into();
-    snapshot.agents.push(agent_for("pane_last", "ws_2", "tab_last"));
+    snapshot
+        .agents
+        .push(agent_for("pane_last", "ws_2", "tab_last"));
     snapshot.workspaces.push(workspace);
     snapshot.tabs.push(tab);
     snapshot.panes.push(pane);
@@ -1016,36 +1147,21 @@ fn navigator_shows_only_agent_panes_in_workspace_sections() {
     state.open_navigator_overlay();
     let visible_rows = |state: &mut ClientShellState, height| {
         let frame = state.compose(106, height).expect("navigator frame");
-        state
-            .hits
-            .navigator_rows
-            .iter()
-            .map(|(rect, _)| {
-                frame.cells[rect.y as usize * frame.width as usize + rect.x as usize..]
-                    .iter()
-                    .take(rect.width as usize)
-                    .map(|cell| cell.symbol.as_str())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
+        navigator_body_rows(&frame)
     };
     let visible = visible_rows(&mut state, 30);
     assert_eq!(visible.len(), 4);
-    for (row, prefix) in visible
-        .iter()
-        .zip([" client", " └─ ", " second", " └─ "])
-    {
+    for (row, prefix) in visible.iter().zip([" client", " └─ ", " second", " └─ "]) {
         assert!(
             row.starts_with(prefix),
             "{row:?} should start with {prefix:?}"
         );
     }
-    for (row, label) in visible.iter().zip([
-        "client-shell",
-        "editor · agent · 1",
-        "second",
-        "agent",
-    ]) {
+    for (row, label) in
+        visible
+            .iter()
+            .zip(["client-shell", "editor · agent · 1", "second", "agent"])
+    {
         assert!(row.contains(label), "{row:?} should contain {label}");
         assert!(!row.contains("/repo"));
         assert!(!row.contains("──"));
@@ -1195,33 +1311,34 @@ fn navigator_searches_ancestor_context_and_keeps_split_agents_individually_actio
     };
     navigator.query.clear();
     let frame = state.compose(160, 48).expect("navigator");
-    assert_eq!(state.hits.navigator_popup.width, 116);
-    let pane_rows = state
-        .hits
-        .navigator_rows
+    assert_eq!(navigator_popup_rect(&frame).width, 116);
+    let body_rows = navigator_body_rows(&frame);
+    let writer = body_rows
         .iter()
-        .filter(|(_, target)| matches!(target, ClientNavigatorTarget::Pane { .. }))
-        .collect::<Vec<_>>();
-    assert_eq!(pane_rows.len(), 2);
-    for ((rect, _), (name, kind, status)) in pane_rows.iter().zip([
-        ("writer", "pi", "working"),
-        ("reviewer", "claude", "blocked"),
-    ]) {
-        cell_symbol_position(&frame, *rect, name);
-        cell_symbol_position(&frame, *rect, kind);
-        cell_symbol_position(&frame, *rect, status);
-    }
-    let rect = pane_rows[1].0;
-    let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
-        kind: MouseEventKind::Down(MouseButton::Left),
-        column: rect.right() - 1,
-        row: rect.y,
-        modifiers: KeyModifiers::empty(),
-    })]);
+        .find(|row| row.contains("writer"))
+        .expect("writer row");
+    assert!(writer.contains("pi") && writer.contains("working"));
+    let reviewer = body_rows
+        .iter()
+        .find(|row| row.contains("reviewer"))
+        .expect("reviewer row");
+    assert!(reviewer.contains("claude") && reviewer.contains("blocked"));
+    let Some(ClientShellOverlay::Navigator(navigator)) = state.overlay.as_mut() else {
+        panic!("navigator");
+    };
+    navigator.selected = Some(ClientNavigatorTarget::Pane {
+        endpoint_id: state.active_endpoint_id.clone(),
+        pane_id: "pane_2".into(),
+    });
+    let accept = state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
+        KeyCode::Enter,
+        KeyModifiers::empty(),
+    ))]);
     assert!(
-        matches!(outcome.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        matches!(accept.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
         if matches!(&request.method, crate::api::schema::Method::PaneFocus(target) if target.pane_id == "pane_2"))
     );
+    assert!(state.overlay.is_none());
 }
 
 #[test]
@@ -1239,7 +1356,9 @@ fn navigator_distinguishes_unnamed_agents_on_numbered_tabs() {
         pane.tab_id = tab.tab_id.clone();
         pane.focused = false;
         projected.tabs.push(tab);
-        projected.agents.push(agent_for(&pane.pane_id, "ws_1", &pane.tab_id));
+        projected
+            .agents
+            .push(agent_for(&pane.pane_id, "ws_1", &pane.tab_id));
         projected.panes.push(pane);
     }
     projected.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
@@ -1309,7 +1428,9 @@ fn navigator_horizontal_arrows_jump_sections_but_edit_the_search_cursor() {
     sibling.focused = false;
     projected.panes.push(sibling);
     projected.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
-    projected.agents.push(agent_for("pane_sibling", "ws_1", "tab_1"));
+    projected
+        .agents
+        .push(agent_for("pane_sibling", "ws_1", "tab_1"));
     let mut empty = projected.workspaces[0].clone();
     empty.workspace_id = "ws_empty".into();
     empty.label = "empty".into();
@@ -1335,7 +1456,9 @@ fn navigator_horizontal_arrows_jump_sections_but_edit_the_search_cursor() {
         pane.tab_id = tab.tab_id.clone();
         pane.focused = false;
         projected.panes.push(pane);
-        projected.agents.push(agent_for(id, &last.workspace_id, &tab.tab_id));
+        projected
+            .agents
+            .push(agent_for(id, &last.workspace_id, &tab.tab_id));
     }
     projected.workspaces.push(last);
     projected.tabs.push(tab);
@@ -1407,13 +1530,11 @@ fn navigator_horizontal_arrows_jump_sections_but_edit_the_search_cursor() {
 }
 
 #[test]
-fn navigator_scrollbar_click_and_drag_scroll_without_opening_a_destination() {
+fn navigator_ignores_mouse_events_and_keeps_keyboard_navigation() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snapshot()));
     state.set_pane_surface(surface());
     state.open_navigator_overlay();
-    state.compose(106, 24).expect("small navigator");
-    assert!(state.hits.navigator_scrollbar.is_empty());
 
     let mut projected = snapshot();
     projected.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
@@ -1422,33 +1543,36 @@ fn navigator_scrollbar_click_and_drag_scroll_without_opening_a_destination() {
         pane.pane_id = format!("pane_{index}");
         pane.label = Some(format!("agent {index}"));
         pane.focused = false;
-        projected.agents.push(agent_for(&pane.pane_id, "ws_1", "tab_1"));
+        projected
+            .agents
+            .push(agent_for(&pane.pane_id, "ws_1", "tab_1"));
         projected.panes.push(pane);
     }
     state.set_snapshot(Box::new(projected));
     let frame = state.compose(106, 24).expect("overflowing navigator");
-    let track = state.hits.navigator_scrollbar;
-    let metrics = state.hits.navigator_scroll_metrics.expect("scroll metrics");
-    assert!(!track.is_empty());
-    assert_eq!(metrics.offset_from_bottom, metrics.max_offset_from_bottom);
-    assert!(track.y > state.hits.navigator_search.y);
-    assert!(track.bottom() < state.hits.navigator_popup.bottom() - 3);
-    assert!(state
-        .hits
-        .navigator_rows
-        .iter()
-        .all(|(rect, _)| rect.right() == track.x));
-    let buffer = frame.to_ratatui_buffer().expect("buffer");
-    assert_eq!(buffer[(track.x, track.y)].fg, state.config.palette.overlay1);
-    assert_eq!(
-        buffer[(track.x, track.bottom() - 1)].fg,
-        state.config.palette.overlay0
-    );
-    let mouse = |state: &mut ClientShellState, kind, row| {
+    let popup = navigator_popup_rect(&frame);
+    let pane_row = cell_symbol_position(&frame, popup, "agent 2");
+    let search_row = (popup.x + 2, popup.y + 1);
+    let selected_target = |state: &ClientShellState| {
+        let Some(ClientShellOverlay::Navigator(navigator)) = &state.overlay else {
+            panic!("navigator");
+        };
+        navigator.selected.clone()
+    };
+    let before = selected_target(&state);
+    for (kind, point) in [
+        (MouseEventKind::Moved, pane_row),
+        (MouseEventKind::Down(MouseButton::Left), pane_row),
+        (MouseEventKind::Drag(MouseButton::Left), pane_row),
+        (MouseEventKind::Down(MouseButton::Left), search_row),
+        (MouseEventKind::ScrollDown, pane_row),
+        (MouseEventKind::ScrollUp, pane_row),
+        (MouseEventKind::Down(MouseButton::Left), (0, 0)),
+    ] {
         let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
             kind,
-            column: track.x,
-            row,
+            column: point.0,
+            row: point.1,
             modifiers: KeyModifiers::empty(),
         })]);
         assert!(outcome.actions.is_empty());
@@ -1456,100 +1580,112 @@ fn navigator_scrollbar_click_and_drag_scroll_without_opening_a_destination() {
             state.overlay,
             Some(ClientShellOverlay::Navigator(_))
         ));
-    };
-    mouse(
-        &mut state,
-        MouseEventKind::Down(MouseButton::Left),
-        track.bottom() - 1,
-    );
-    state.compose(106, 24).expect("track jump");
-    assert_eq!(
-        state
-            .hits
-            .navigator_scroll_metrics
-            .expect("metrics")
-            .offset_from_bottom,
-        0
-    );
-    assert!(state.hits.navigator_rows.iter().any(|(_, target)| matches!(target, ClientNavigatorTarget::Pane { pane_id, .. } if pane_id == "pane_60")));
-    mouse(&mut state, MouseEventKind::Down(MouseButton::Left), track.y);
-    state.compose(106, 24).expect("jump back to top");
-    assert_eq!(
-        state
-            .hits
-            .navigator_scroll_metrics
-            .expect("metrics")
-            .offset_from_bottom,
-        metrics.max_offset_from_bottom
-    );
-    let thumb = crate::ui::scrollbar_thumb(metrics, track).expect("thumb");
-    let grab = thumb.len - 1;
-    mouse(
-        &mut state,
-        MouseEventKind::Down(MouseButton::Left),
-        thumb.top + grab,
-    );
-    assert!(
-        matches!(state.chrome_drag, Some(ClientChromeDrag::NavigatorScrollbar { grab_row_offset }) if grab_row_offset == grab)
-    );
-    mouse(
-        &mut state,
-        MouseEventKind::Drag(MouseButton::Left),
-        thumb.top + grab,
-    );
-    state.compose(106, 24).expect("grab does not move viewport");
-    assert_eq!(
-        state
-            .hits
-            .navigator_scroll_metrics
-            .expect("metrics")
-            .offset_from_bottom,
-        metrics.max_offset_from_bottom
-    );
-    mouse(
-        &mut state,
-        MouseEventKind::Drag(MouseButton::Left),
-        track.bottom() + 5,
-    );
-    state.compose(106, 24).expect("drag to bottom");
-    assert_eq!(
-        state
-            .hits
-            .navigator_scroll_metrics
-            .expect("metrics")
-            .offset_from_bottom,
-        0
-    );
-    mouse(
-        &mut state,
-        MouseEventKind::Up(MouseButton::Left),
-        track.bottom() + 5,
-    );
-    assert!(state.chrome_drag.is_none());
-    state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
-        KeyCode::Up,
+        assert!(
+            !matches!(
+                state.overlay,
+                Some(ClientShellOverlay::Navigator(ClientNavigatorOverlay {
+                    search_focused: true,
+                    ..
+                }))
+            ),
+            "mouse must not focus the search field"
+        );
+        assert_eq!(selected_target(&state), before);
+    }
+    let down = state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
+        KeyCode::Down,
         KeyModifiers::empty(),
     ))]);
-    state.compose(106, 24).expect("keyboard resumes after drag");
-    assert_eq!(
-        state
-            .hits
-            .navigator_scroll_metrics
-            .expect("metrics")
-            .offset_from_bottom,
-        1
-    );
+    assert!(down.repaint);
+    assert_ne!(selected_target(&state), before);
+}
 
-    let Some(ClientShellOverlay::Navigator(navigator)) = state.overlay.as_mut() else {
-        panic!("navigator");
-    };
-    navigator.query = "pane_60".into();
-    navigator.selected = None;
-    state.compose(106, 24).expect("filtered navigator");
-    assert!(state.hits.navigator_scrollbar.is_empty());
-    assert_eq!(state.hits.navigator_rows.len(), 2);
-    state.compose(106, 90).expect("tall filtered navigator");
-    assert!(state.hits.navigator_scrollbar.is_empty());
+#[test]
+fn navigator_ignores_mouse_before_notices_and_drags() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    state.visible_endpoint_notice = Some(ClientVisibleEndpointNotice {
+        key: ClientEndpointNoticeKey {
+            boot_id: "boot-1".into(),
+            kind: ClientEndpointNoticeKind::Rejected,
+            code: "test".into(),
+        },
+        title: "error".into(),
+        body: "body".into(),
+        deadline: std::time::Instant::now(),
+    });
+    state.open_navigator_overlay();
+    state.compose(106, 24).expect("navigator frame");
+    let notice = state.hits.notification_toast;
+    assert!(!notice.is_empty());
+
+    let click = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: notice.x,
+        row: notice.y,
+        modifiers: KeyModifiers::empty(),
+    })]);
+    assert!(!click.repaint);
+    assert!(state.visible_endpoint_notice.is_some());
+    assert!(matches!(
+        state.overlay.as_ref(),
+        Some(ClientShellOverlay::Navigator(_))
+    ));
+
+    state.chrome_drag = Some(ClientChromeDrag::SidebarWidth);
+    let width_before = state.sidebar_width;
+    let drag = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Drag(MouseButton::Left),
+        column: width_before + 4,
+        row: notice.y,
+        modifiers: KeyModifiers::empty(),
+    })]);
+    assert!(drag.actions.is_empty());
+    assert_eq!(state.sidebar_width, width_before);
+    assert!(matches!(
+        state.chrome_drag.as_ref(),
+        Some(ClientChromeDrag::SidebarWidth)
+    ));
+
+    state.url_click_consumes_until_up = true;
+    let hit = state.hits.panes.first().cloned().expect("pane hit");
+    state.pane_mouse_gesture = Some(ClientPaneMouseGesture {
+        hit,
+        button: MouseButton::Left,
+        stripped_modifiers: KeyModifiers::empty(),
+        last_event: MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: width_before + 4,
+            row: notice.y,
+            modifiers: KeyModifiers::empty(),
+        },
+        last_position: crate::protocol::ClientMousePosition::Cell { column: 0, row: 0 },
+    });
+    state.workspace_press = Some(ClientWorkspacePress {
+        endpoint_id: ClientEndpointId::Local,
+        workspace_id: "ws_1".into(),
+        start_column: 0,
+        start_row: 0,
+    });
+    state.tab_press = Some(ClientTabPress {
+        tab_id: "tab_1".into(),
+        workspace_id: "ws_1".into(),
+        start_column: 0,
+        start_row: 0,
+    });
+    let up = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: width_before + 4,
+        row: notice.y,
+        modifiers: KeyModifiers::empty(),
+    })]);
+    assert!(up.actions.is_empty());
+    assert!(state.chrome_drag.is_none());
+    assert!(!state.url_click_consumes_until_up);
+    assert!(state.pane_mouse_gesture.is_none());
+    assert!(state.workspace_press.is_none());
+    assert!(state.tab_press.is_none());
 }
 
 #[test]
@@ -1565,10 +1701,10 @@ fn navigator_narrow_layout_and_long_search_stay_inside_the_popup() {
         navigator.search_focused = true;
         navigator.query = "界".repeat(100).as_str().into();
         let frame = state.compose(width, height).expect("navigator frame");
-        let popup = state.hits.navigator_popup;
+        let popup = navigator_popup_rect(&frame);
         let cursor = frame.cursor.as_ref().expect("search cursor");
         assert!(super::super::contains(popup, (cursor.x, cursor.y)));
-        assert!(state.hits.navigator_rows.is_empty());
+        assert!(navigator_body_rows(&frame).is_empty());
         assert!(popup.right() <= width && popup.bottom() <= height);
     }
 }
@@ -1602,11 +1738,9 @@ fn navigator_scale_snapshot(workspaces: usize, tabs: usize, panes: usize) -> Cli
                 pane.pane_id = format!("pane_{w}_{t}_{p}");
                 pane.label = Some(format!("terminal {p}"));
                 pane.focused = w == 0 && t == 0 && p == 0;
-                result.agents.push(agent_for(
-                    &pane.pane_id,
-                    &pane.workspace_id,
-                    &pane.tab_id,
-                ));
+                result
+                    .agents
+                    .push(agent_for(&pane.pane_id, &pane.workspace_id, &pane.tab_id));
                 result.panes.push(pane);
             }
             result.tabs.push(tab);
@@ -1717,7 +1851,7 @@ fn navigator_render_scale_profile() {
 }
 
 #[test]
-fn navigator_owns_search_mouse_selection_and_stable_target_focus() {
+fn navigator_owns_search_keyboard_selection_and_stable_target_focus() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     let mut projected = snapshot();
     projected.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
@@ -1743,14 +1877,9 @@ fn navigator_owns_search_mouse_selection_and_stable_target_focus() {
     assert!(navigator_text.contains("pi"));
     assert!(!navigator_text.contains("pane 1"));
 
-    let search = state.hits.navigator_search;
-    let focus_search =
-        state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: search.x,
-            row: search.y,
-            modifiers: KeyModifiers::empty(),
-        })]);
+    let focus_search = state.handle_raw_events(vec![RawInputEvent::Key(
+        crate::input::TerminalKey::new(KeyCode::Char('/'), KeyModifiers::empty()),
+    )]);
     assert!(focus_search.repaint);
     assert!(matches!(
         state.overlay,
@@ -1769,41 +1898,12 @@ fn navigator_owns_search_mouse_selection_and_stable_target_focus() {
     state.handle_input_bytes(b"\x1b");
     state.handle_input_bytes(b"a");
     state.compose(106, 30).expect("navigator rows");
-    let pane_target = {
-        let ClientShellOverlay::Navigator(navigator) = state.overlay.as_ref().expect("navigator")
-        else {
-            panic!("expected navigator");
-        };
-        render::client_navigator_rows(&state.endpoints, &state.active_endpoint_id, navigator)
-            .iter()
-            .find(|row| matches!(row.target, ClientNavigatorTarget::Pane { .. }))
-            .map(|row| row.target.clone())
-            .expect("pane row")
-    };
-    let pane_rect = state
-        .hits
-        .navigator_rows
-        .iter()
-        .find(|(_, target)| *target == pane_target)
-        .map(|(rect, _)| *rect)
-        .expect("visible pane row");
-    let select =
-        state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
-            kind: MouseEventKind::Moved,
-            column: pane_rect.x + 6,
-            row: pane_rect.y,
-            modifiers: KeyModifiers::empty(),
-        })]);
-    assert!(select.repaint);
-    let accept =
-        state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column: pane_rect.x + 6,
-            row: pane_rect.y,
-            modifiers: KeyModifiers::empty(),
-        })]);
+    let accept = state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
+        KeyCode::Enter,
+        KeyModifiers::empty(),
+    ))]);
     let [ClientShellAction::Endpoint { request, .. }] = &accept.actions[..] else {
-        panic!("navigator pane click should use endpoint API");
+        panic!("navigator enter should use endpoint API");
     };
     assert!(matches!(
         &request.method,

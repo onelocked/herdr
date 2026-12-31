@@ -49,6 +49,7 @@ pub(super) fn setup_terminal_with_capabilities(
     let mut terminal_guard = TerminalGuard {
         host_escape_disambiguation_active: false,
         host_sgr_pixel_mouse: None,
+        large_text: false,
         buffered_host_input: Vec::new(),
         reset_keyboard_enhancements: false,
         reset_modify_other_keys: false,
@@ -125,6 +126,7 @@ pub(super) fn setup_terminal_with_capabilities(
 
     terminal_guard.host_escape_disambiguation_active = host_probe.escape_disambiguation;
     terminal_guard.host_sgr_pixel_mouse = host_probe.sgr_pixel_mouse;
+    terminal_guard.large_text = host_probe.large_text;
     terminal_guard.buffered_host_input = buffered_host_input;
     Ok(terminal_guard)
 }
@@ -137,6 +139,7 @@ pub(super) fn should_enable_host_color_scheme_reports(enable_client_protocols: b
 pub(super) struct TerminalGuard {
     host_escape_disambiguation_active: bool,
     host_sgr_pixel_mouse: Option<bool>,
+    large_text: bool,
     buffered_host_input: Vec<u8>,
     reset_keyboard_enhancements: bool,
     reset_modify_other_keys: bool,
@@ -160,6 +163,8 @@ struct HostKeyboardProbeResponses {
     flags: Option<u16>,
     sgr_pixel_mouse_status: Option<u8>,
     primary_device_attributes: bool,
+    cursor_positions: Vec<(u32, u32)>,
+    expected_cursor_positions: usize,
 }
 
 /// What the startup probe learned about the host terminal.
@@ -168,12 +173,17 @@ pub(super) struct HostTerminalProbe {
     pub(super) escape_disambiguation: bool,
     /// None when the host did not answer; exact pixel input stays disabled.
     pub(super) sgr_pixel_mouse: Option<bool>,
+    pub(super) large_text: bool,
 }
 
 #[cfg(not(windows))]
 fn query_host_capabilities(query_keyboard: bool) -> (HostTerminalProbe, Vec<u8>) {
     const FULL_QUERY: &[u8] = b"\x1b[?1016$p\x1b[?u\x1b[c";
     const PIXEL_MOUSE_QUERY: &[u8] = b"\x1b[?1016$p\x1b[c";
+    // Kitty's documented OSC 66 startup probe: each CPR column advance checks
+    // whether text sizing supports `w=` and `s=` respectively.
+    const LARGE_TEXT_PROBE: &[u8] =
+        b"\r\x1b[6n\x1b]66;w=2; \x07\x1b[6n\x1b]66;s=2; \x07\x1b[6n";
 
     let mut buffered_input = Vec::new();
     let query = if query_keyboard {
@@ -181,10 +191,14 @@ fn query_host_capabilities(query_keyboard: bool) -> (HostTerminalProbe, Vec<u8>)
     } else {
         PIXEL_MOUSE_QUERY
     };
-    if let Err(err) = io::stdout()
-        .write_all(query)
-        .and_then(|()| io::stdout().flush())
-    {
+    let write_result: io::Result<()> = (|| {
+        if query_keyboard {
+            io::stdout().write_all(LARGE_TEXT_PROBE)?;
+        }
+        io::stdout().write_all(query)?;
+        io::stdout().flush()
+    })();
+    if let Err(err) = write_result {
         tracing::debug!(%err, "host capability query unavailable");
         return (HostTerminalProbe::default(), buffered_input);
     }
@@ -194,6 +208,9 @@ fn query_host_capabilities(query_keyboard: bool) -> (HostTerminalProbe, Vec<u8>)
     let stdin_fd = stdin.as_raw_fd();
     let deadline = Instant::now() + HOST_CAPABILITY_QUERY_TIMEOUT;
     let mut responses = HostKeyboardProbeResponses::default();
+    if query_keyboard {
+        responses.expected_cursor_positions = 3;
+    }
     while !responses.primary_device_attributes && buffered_input.len() < MAX_BUFFERED_HOST_INPUT {
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
             break;
@@ -246,7 +263,19 @@ fn host_terminal_probe(responses: &HostKeyboardProbeResponses) -> HostTerminalPr
     HostTerminalProbe {
         escape_disambiguation: host_escape_disambiguation_confirmed(responses),
         sgr_pixel_mouse,
+        large_text: host_large_text_confirmed(responses),
     }
+}
+
+#[cfg(not(windows))]
+fn host_large_text_confirmed(responses: &HostKeyboardProbeResponses) -> bool {
+    let &[(row0, col0), (row1, col1), (row2, col2)] = responses.cursor_positions.as_slice() else {
+        return false;
+    };
+    row0 == row1
+        && row1 == row2
+        && col1 == col0.saturating_add(2)
+        && col2 == col1.saturating_add(2)
 }
 
 #[cfg(not(windows))]
@@ -285,7 +314,43 @@ fn consume_host_keyboard_probe_responses(
             offset += control_string_end;
             continue;
         }
+        if buffered_input[offset] != b'\x1b' {
+            offset += 1;
+            continue;
+        }
+        if !buffered_input[offset..].starts_with(b"\x1b[") {
+            // Keep a lone ESC at the end so the next read can complete it.
+            if offset + 1 == buffered_input.len() {
+                break;
+            }
+            offset += 1;
+            continue;
+        }
         if !buffered_input[offset..].starts_with(b"\x1b[?") {
+            if responses.cursor_positions.len() >= responses.expected_cursor_positions {
+                offset += 1;
+                continue;
+            }
+            // CPR: CSI <row>;<col>R.
+            let start = offset;
+            let mut end = start + 2;
+            while end < buffered_input.len()
+                && (buffered_input[end].is_ascii_digit() || buffered_input[end] == b';')
+            {
+                end += 1;
+            }
+            if end == buffered_input.len() {
+                break;
+            }
+            if buffered_input[end] == b'R' {
+                if let Some(position) =
+                    parse_cursor_position_report(&buffered_input[start + 2..end])
+                {
+                    responses.cursor_positions.push(position);
+                    buffered_input.drain(start..=end);
+                    continue;
+                }
+            }
             offset += 1;
             continue;
         }
@@ -352,6 +417,14 @@ fn parse_sgr_pixel_mouse_status(body: &[u8]) -> Option<u8> {
     (fields.next()? == b"1016").then_some(())?;
     let status = std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
     (fields.next().is_none() && status <= 4).then_some(status)
+}
+
+#[cfg(not(windows))]
+fn parse_cursor_position_report(body: &[u8]) -> Option<(u32, u32)> {
+    let mut fields = body.split(|byte| *byte == b';');
+    let row = std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
+    let column = std::str::from_utf8(fields.next()?).ok()?.parse().ok()?;
+    fields.next().is_none().then_some((row, column))
 }
 
 #[cfg(not(windows))]
@@ -811,6 +884,10 @@ impl TerminalGuard {
         self.host_sgr_pixel_mouse
     }
 
+    pub(super) fn host_supports_large_text(&self) -> bool {
+        self.large_text
+    }
+
     pub(super) fn take_buffered_host_input(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.buffered_host_input)
     }
@@ -973,6 +1050,7 @@ mod tests {
         TerminalGuard {
             host_escape_disambiguation_active: kitty_confirmed,
             host_sgr_pixel_mouse: None,
+            large_text: false,
             buffered_host_input: Vec::new(),
             reset_keyboard_enhancements: client_protocols,
             reset_modify_other_keys: modify_other_keys_sequence.is_some(),
@@ -1165,6 +1243,91 @@ mod tests {
         assert!(host_escape_disambiguation_confirmed(&responses));
         assert_eq!(host_terminal_probe(&responses).sgr_pixel_mouse, Some(true));
         assert_eq!(buffered, b"aPtyped");
+    }
+
+    #[cfg(not(windows))]
+    fn probe_cpr_stream(stream: &[u8]) -> (bool, Vec<u8>) {
+        let mut buffered = stream.to_vec();
+        let mut responses = HostKeyboardProbeResponses {
+            expected_cursor_positions: 3,
+            ..Default::default()
+        };
+        consume_host_keyboard_probe_responses(&mut buffered, &mut responses);
+        (host_terminal_probe(&responses).large_text, buffered)
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn host_large_text_probe_recognizes_width_and_scale() {
+        let (large_text, remaining) = probe_cpr_stream(b"\x1b[4;1R\x1b[4;3R\x1b[4;5R");
+
+        assert!(large_text);
+        assert!(remaining.is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn host_large_text_probe_rejects_unsupported_terminal() {
+        let (large_text, remaining) = probe_cpr_stream(b"\x1b[4;1R\x1b[4;1R\x1b[4;1R");
+
+        assert!(!large_text);
+        assert!(remaining.is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn host_large_text_probe_rejects_width_without_scale() {
+        let (large_text, remaining) = probe_cpr_stream(b"\x1b[4;1R\x1b[4;3R\x1b[4;3R");
+
+        assert!(!large_text);
+        assert!(remaining.is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn host_large_text_probe_parses_fragmented_responses_and_preserves_input() {
+        let stream = b"before\x1b[4;1R-middle-\x1b[4;3R-\x1b[4;5Rafter";
+
+        for split in 1..stream.len() {
+            let mut buffered = Vec::new();
+            let mut responses = HostKeyboardProbeResponses {
+                expected_cursor_positions: 3,
+                ..Default::default()
+            };
+            buffered.extend_from_slice(&stream[..split]);
+            consume_host_keyboard_probe_responses(&mut buffered, &mut responses);
+            buffered.extend_from_slice(&stream[split..]);
+            consume_host_keyboard_probe_responses(&mut buffered, &mut responses);
+
+            assert!(
+                host_terminal_probe(&responses).large_text,
+                "split {split}"
+            );
+            assert_eq!(buffered, b"before-middle-after", "split {split}");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn host_large_text_probe_preserves_cpr_input_when_not_expected() {
+        let input = b"before\x1b[4;1R\x1b[4;3R\x1b[4;5Rafter";
+        let mut buffered = input.to_vec();
+        let mut responses = HostKeyboardProbeResponses::default();
+
+        consume_host_keyboard_probe_responses(&mut buffered, &mut responses);
+
+        assert_eq!(buffered, input);
+        assert!(!host_terminal_probe(&responses).large_text);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn host_large_text_probe_preserves_cpr_after_expected_responses() {
+        let (large_text, remaining) =
+            probe_cpr_stream(b"\x1b[4;1R\x1b[4;3R\x1b[4;5R\x1b[4;7R");
+
+        assert!(large_text);
+        assert_eq!(remaining, b"\x1b[4;7R");
     }
 
     #[cfg(not(windows))]

@@ -133,6 +133,11 @@ fn grouped_worktrees_render_parent_branch_and_indented_child() {
     assert!(text.contains("main"));
     assert!(text.contains("└─"));
     assert!(text.contains("feature"));
+    let buffer = frame.to_ratatui_buffer().expect("buffer");
+    let parent_pos = cell_symbol_position(&frame, state.hits.workspaces[0].rect, "client-shell");
+    assert!(buffer[parent_pos].modifier.contains(Modifier::BOLD));
+    let child_pos = cell_symbol_position(&frame, state.hits.workspaces[1].rect, "feature");
+    assert!(!buffer[child_pos].modifier.contains(Modifier::BOLD));
 
     let mut replacement = (**state.snapshot.as_ref().expect("snapshot")).clone();
     replacement.revision = 2;
@@ -153,6 +158,11 @@ fn grouped_worktrees_render_parent_branch_and_indented_child() {
         collapsed.cells[status_cell].fg,
         crate::protocol::color_to_u32(state.config.palette.red)
     );
+    let collapsed_buffer = collapsed.to_ratatui_buffer().expect("buffer");
+    let parent_pos = cell_symbol_position(&collapsed, parent, "client-shell");
+    assert!(collapsed_buffer[parent_pos]
+        .modifier
+        .contains(Modifier::BOLD));
 
     let mut next = ClientShellInput::default();
     state.record_binding(
@@ -168,6 +178,82 @@ fn grouped_worktrees_render_parent_branch_and_indented_child() {
                     if target.workspace_id == "ws_1"
             )
     ));
+}
+
+#[test]
+fn sidebar_renders_spaces_large_when_kitty_supports_it() {
+    let mut config = ClientShellConfig::from_config(&Config::default());
+    config.large_text = true;
+    let mut state = ClientShellState::new(config);
+    let mut snapshot = snapshot();
+    snapshot.workspaces[0].worktree = Some(ClientShellWorktree {
+        key: "repo".into(),
+        label: "repo".into(),
+        is_linked_worktree: false,
+    });
+    snapshot.workspaces.push(ClientShellWorkspace {
+        workspace_id: "ws_2".into(),
+        active_tab_id: "tab_ws2".into(),
+        new_workspace_cwd: "/repo/feature".into(),
+        number: 2,
+        label: "repo-feature".into(),
+        custom_label: false,
+        branch: Some("worktree/feature".into()),
+        git_ahead_behind: None,
+        tokens: Vec::new(),
+        worktree: Some(ClientShellWorktree {
+            key: "repo".into(),
+            label: "repo".into(),
+            is_linked_worktree: true,
+        }),
+        focused: false,
+        agent_status: AgentStatus::Idle,
+    });
+    snapshot.workspaces.push(ClientShellWorkspace {
+        workspace_id: "ws_3".into(),
+        active_tab_id: "tab_ws3".into(),
+        new_workspace_cwd: "/repo/wide".into(),
+        number: 3,
+        label: "a界b".into(),
+        custom_label: false,
+        branch: Some("main".into()),
+        git_ahead_behind: None,
+        tokens: Vec::new(),
+        worktree: None,
+        focused: false,
+        agent_status: AgentStatus::Idle,
+    });
+    state.set_snapshot(Box::new(snapshot));
+    state.set_pane_surface(surface());
+    let frame = state.compose(106, 20).expect("composed frame");
+    let parent_rect = state.hits.workspaces[0].rect;
+    assert!(parent_rect.height >= 3);
+    let width = usize::from(frame.width);
+    let parent = cell_symbol_position(&frame, parent_rect, "client-shell");
+    let parent_index = usize::from(parent.1) * width + usize::from(parent.0);
+    assert_eq!(frame.cells[parent_index].symbol, "client-shell");
+    assert!(crate::protocol::is_large_text_modifier(
+        frame.cells[parent_index].modifier
+    ));
+    assert!(frame.cells[parent_index + width].skip);
+    let dot_index = usize::from(parent_rect.y) * width + usize::from(parent_rect.x + 1);
+    assert!(crate::protocol::is_large_text_modifier(
+        frame.cells[dot_index].modifier
+    ));
+    let child_rect = state.hits.workspaces[1].rect;
+    let child = cell_symbol_position(&frame, child_rect, "feature");
+    let child_index = usize::from(child.1) * width + usize::from(child.0);
+    assert!(!crate::protocol::is_large_text_modifier(
+        frame.cells[child_index].modifier
+    ));
+    let wide_rect = state.hits.workspaces[2].rect;
+    let wide = cell_symbol_position(&frame, wide_rect, "a界b");
+    let wide_index = usize::from(wide.1) * width + usize::from(wide.0);
+    assert_eq!(frame.cells[wide_index].symbol, "a界b");
+    assert!(crate::protocol::is_large_text_modifier(
+        frame.cells[wide_index].modifier
+    ));
+    assert!(frame.cells[wide_index + width].skip);
 }
 
 #[test]

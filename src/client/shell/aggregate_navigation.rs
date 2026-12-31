@@ -347,8 +347,7 @@ pub(super) fn navigator_rows(
                 let group = worktree
                     .filter(|w| grouped.contains(w.key.as_str()))
                     .map(|w| w.key.clone());
-                let linked = group.is_some()
-                    && worktree.is_some_and(|w| w.is_linked_worktree);
+                let linked = group.is_some() && worktree.is_some_and(|w| w.is_linked_worktree);
                 let mut children = Vec::new();
                 let workspace_tabs = tabs_by_workspace
                     .get(workspace.workspace_id.as_str())
@@ -437,19 +436,17 @@ pub(super) fn navigator_rows(
                     || !children.is_empty()
                     || (navigator.filter.is_none() && !query.is_empty() && workspace_matches);
                 let linked_children = match &group {
-                    Some(key) if !linked => group_members
-                        .get(key.as_str())
-                        .map_or(0, |indices| {
-                            indices
-                                .iter()
-                                .filter(|index| {
-                                    snapshot.workspaces[**index]
-                                        .worktree
-                                        .as_ref()
-                                        .is_some_and(|w| w.is_linked_worktree)
-                                })
-                                .count()
-                        }),
+                    Some(key) if !linked => group_members.get(key.as_str()).map_or(0, |indices| {
+                        indices
+                            .iter()
+                            .filter(|index| {
+                                snapshot.workspaces[**index]
+                                    .worktree
+                                    .as_ref()
+                                    .is_some_and(|w| w.is_linked_worktree)
+                            })
+                            .count()
+                    }),
                     _ => 0,
                 };
                 let meta = match (workspace.branch.as_deref(), linked_children) {
@@ -481,8 +478,7 @@ pub(super) fn navigator_rows(
                     panes: children,
                 });
             }
-            let mut pendings: Vec<Option<Pending>> =
-                pending.into_iter().map(Some).collect();
+            let mut pendings: Vec<Option<Pending>> = pending.into_iter().map(Some).collect();
             let mut visible_groups = HashSet::<String>::new();
             for p in pendings.iter().flatten() {
                 if p.visible {
@@ -504,8 +500,7 @@ pub(super) fn navigator_rows(
                     match p.group.as_deref() {
                         None => single_visible = p.visible,
                         Some(key)
-                            if visible_groups.contains(key)
-                                && !emitted_groups.contains(key) =>
+                            if visible_groups.contains(key) && !emitted_groups.contains(key) =>
                         {
                             first_group = Some(key.to_owned());
                         }
@@ -519,8 +514,7 @@ pub(super) fn navigator_rows(
                     };
                     let members = members.clone();
                     for &i in &members {
-                        let is_parent =
-                            pendings[i].as_ref().is_some_and(|p| !p.linked);
+                        let is_parent = pendings[i].as_ref().is_some_and(|p| !p.linked);
                         if is_parent {
                             if let Some(p) = pendings[i].take() {
                                 endpoint_rows.push(p.header);
@@ -529,9 +523,8 @@ pub(super) fn navigator_rows(
                         }
                     }
                     for &i in &members {
-                        let take_child = pendings[i]
-                            .as_ref()
-                            .is_some_and(|p| p.linked && p.visible);
+                        let take_child =
+                            pendings[i].as_ref().is_some_and(|p| p.linked && p.visible);
                         if take_child {
                             if let Some(p) = pendings[i].take() {
                                 endpoint_rows.push(p.header);
@@ -591,29 +584,3 @@ pub(super) fn selected_navigator_target(
     navigator_selected_index(rows, navigator).map(|index| rows[index].target.clone())
 }
 
-/// Rendered lines for `rows`: one per row plus the blank line before each
-/// top-level workspace group after the first row.
-pub(super) fn navigator_total_lines(rows: &[ClientNavigatorRow]) -> usize {
-    rows.len()
-        + rows
-            .iter()
-            .skip(1)
-            .filter(|row| row.separator_before)
-            .count()
-}
-
-/// Row whose first rendered line (with its own separator blank skipped, as
-/// when it tops the viewport) is the last line at or before `target`.
-pub(super) fn navigator_row_at_line(rows: &[ClientNavigatorRow], target: usize) -> usize {
-    let mut row = 0;
-    let mut line = 0;
-    for (index, current) in rows.iter().enumerate() {
-        if line > target {
-            break;
-        }
-        row = index;
-        line += 1
-            + usize::from(index > 0 && current.separator_before);
-    }
-    row
-}
