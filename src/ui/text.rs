@@ -1,4 +1,10 @@
+use ratatui::buffer::Buffer;
+use ratatui::style::Style;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use crate::protocol::render_ansi::large_text_block_width;
+use crate::protocol::{is_large_text_modifier, large_text_modifier};
 
 pub(crate) fn display_width(text: &str) -> usize {
     UnicodeWidthStr::width(text)
@@ -31,6 +37,105 @@ fn take_prefix_width(text: &str, max_width: usize) -> String {
         width += ch_width;
     }
     output
+}
+
+pub(crate) fn truncate_large_text(text: &str, max_cells: u16) -> String {
+    if large_text_block_width(text) <= max_cells {
+        return text.to_string();
+    }
+    if max_cells < 2 {
+        return String::new();
+    }
+    let mut base = text.to_string();
+    loop {
+        let Some((last, _)) = base.grapheme_indices(true).next_back() else {
+            return String::new();
+        };
+        base.truncate(last);
+        let candidate = format!("{base}…");
+        if large_text_block_width(&candidate) <= max_cells {
+            return candidate;
+        }
+    }
+}
+
+/// Places `text` as a Kitty OSC 66 two-row block at `x, y`, fitting within
+/// `max_cells`. Marks the block cells as skipped so the renderer advances past
+/// them instead of overwriting the multicell glyphs. Returns the width used.
+pub(crate) fn put_large_text(
+    buffer: &mut Buffer,
+    x: u16,
+    y: u16,
+    max_cells: u16,
+    text: &str,
+    style: Style,
+) -> u16 {
+    if max_cells < 2 || y.saturating_add(1) >= buffer.area.bottom() || x >= buffer.area.right() {
+        return 0;
+    }
+    let text = truncate_large_text(text, max_cells);
+    if text.is_empty() {
+        return 0;
+    }
+    let width = large_text_block_width(&text).min(max_cells);
+    if width < 2 {
+        return 0;
+    }
+    let right = x.saturating_add(width).min(buffer.area.right());
+    if right.saturating_sub(x) < 2 {
+        return 0;
+    }
+    let style = style.add_modifier(large_text_modifier());
+    let bottom = y.saturating_add(2).min(buffer.area.bottom());
+    {
+        let cell = &mut buffer[(x, y)];
+        cell.set_symbol(&text);
+        cell.set_style(style);
+        cell.skip = false;
+    }
+    for cy in y..bottom {
+        for cx in x..right {
+            if cx == x && cy == y {
+                continue;
+            }
+            let cell = &mut buffer[(cx, cy)];
+            cell.set_symbol(" ");
+            cell.set_style(style);
+            cell.skip = true;
+        }
+    }
+    right.saturating_sub(x)
+}
+
+/// Converts a run of large-text-marked cells rendered in one row into a single
+/// OSC 66 block spanning that row and the next. Returns the block width.
+pub(crate) fn promote_large_text_row(
+    buffer: &mut Buffer,
+    x: u16,
+    y: u16,
+    right: u16,
+) -> u16 {
+    let right = right.min(buffer.area.right());
+    if x >= right || y >= buffer.area.bottom() {
+        return 0;
+    }
+    let mut start = None;
+    let mut text = String::new();
+    for cx in x..right {
+        let cell = &buffer[(cx, y)];
+        if !cell.skip && is_large_text_modifier(cell.modifier.bits() as u16) {
+            start.get_or_insert(cx);
+            text.push_str(cell.symbol());
+        }
+    }
+    let Some(start) = start else {
+        return 0;
+    };
+    if text.is_empty() {
+        return 0;
+    }
+    let style = buffer[(start, y)].style();
+    put_large_text(buffer, start, y, right.saturating_sub(start), &text, style)
 }
 
 #[cfg(test)]

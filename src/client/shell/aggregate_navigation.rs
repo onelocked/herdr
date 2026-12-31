@@ -584,13 +584,3 @@ pub(super) fn selected_navigator_target(
     navigator_selected_index(rows, navigator).map(|index| rows[index].target.clone())
 }
 
-/// Rendered lines for `rows`: one per row plus the blank line before each
-/// top-level workspace group after the first row.
-pub(super) fn navigator_total_lines(rows: &[ClientNavigatorRow]) -> usize {
-    rows.len()
-        + rows
-            .iter()
-            .skip(1)
-            .filter(|row| row.separator_before)
-            .count()
-}

@@ -324,6 +324,7 @@ pub(super) fn render_expanded(
                                 ),
                                 entry.indented,
                                 &config.spaces,
+                                config.large_text,
                             )
                             .len()
                             .max(1)
@@ -452,6 +453,7 @@ pub(super) fn render_expanded(
                     status,
                     entry.indented,
                     &config.spaces,
+                    config.large_text,
                 );
                 let height = (tokens.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
                 if y.saturating_add(height) > body.bottom() {
@@ -480,6 +482,7 @@ pub(super) fn render_expanded(
                     state.selected_workspace_id.is_some(),
                     false,
                     palette,
+                    config.large_text,
                 );
                 if endpoint.status != ClientEndpointStatus::Online {
                     buffer.set_style(

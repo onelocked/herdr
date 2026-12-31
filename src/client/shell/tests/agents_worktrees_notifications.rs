@@ -181,6 +181,56 @@ fn grouped_worktrees_render_parent_branch_and_indented_child() {
 }
 
 #[test]
+fn sidebar_renders_spaces_large_when_kitty_supports_it() {
+    let mut config = ClientShellConfig::from_config(&Config::default());
+    config.large_text = true;
+    let mut state = ClientShellState::new(config);
+    let mut snapshot = snapshot();
+    snapshot.workspaces[0].worktree = Some(ClientShellWorktree {
+        key: "repo".into(),
+        label: "repo".into(),
+        is_linked_worktree: false,
+    });
+    snapshot.workspaces.push(ClientShellWorkspace {
+        workspace_id: "ws_2".into(),
+        active_tab_id: "tab_ws2".into(),
+        new_workspace_cwd: "/repo/feature".into(),
+        number: 2,
+        label: "repo-feature".into(),
+        custom_label: false,
+        branch: Some("worktree/feature".into()),
+        git_ahead_behind: None,
+        tokens: Vec::new(),
+        worktree: Some(ClientShellWorktree {
+            key: "repo".into(),
+            label: "repo".into(),
+            is_linked_worktree: true,
+        }),
+        focused: false,
+        agent_status: AgentStatus::Idle,
+    });
+    state.set_snapshot(Box::new(snapshot));
+    state.set_pane_surface(surface());
+    let frame = state.compose(106, 20).expect("composed frame");
+    let parent_rect = state.hits.workspaces[0].rect;
+    assert!(parent_rect.height >= 3);
+    let width = usize::from(frame.width);
+    let parent = cell_symbol_position(&frame, parent_rect, "client-shell");
+    let parent_index = usize::from(parent.1) * width + usize::from(parent.0);
+    assert_eq!(frame.cells[parent_index].symbol, "client-shell");
+    assert!(crate::protocol::is_large_text_modifier(
+        frame.cells[parent_index].modifier
+    ));
+    assert!(frame.cells[parent_index + width].skip);
+    let child_rect = state.hits.workspaces[1].rect;
+    let child = cell_symbol_position(&frame, child_rect, "feature");
+    let child_index = usize::from(child.1) * width + usize::from(child.0);
+    assert!(!crate::protocol::is_large_text_modifier(
+        frame.cells[child_index].modifier
+    ));
+}
+
+#[test]
 fn duplicate_repo_parents_remain_visible_and_focusable_when_collapsed() {
     for linked_child in [false, true] {
         let mut projected = snapshot();

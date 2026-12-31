@@ -172,6 +172,11 @@ fn negotiated_surface_decoder(
     (reuse || delta || scroll).then(|| protocol::surface_reuse::Decoder::new(delta, scroll))
 }
 
+fn host_supports_large_text() -> bool {
+    let term = std::env::var("TERM").unwrap_or_default();
+    std::env::var_os("KITTY_WINDOW_ID").is_some() || term.starts_with("xterm-kitty")
+}
+
 fn run_client_with_mode(
     attach_request: Option<(String, bool)>,
     attach_escape: Option<AttachEscapeState>,
@@ -199,6 +204,7 @@ fn run_client_with_mode(
             .with_startup_config_diagnostic(startup_config_diagnostic)
             .with_startup_onboarding(loaded_config.config.should_show_onboarding())
             .with_keybinding_source(keybinding_source)
+            .with_large_text(host_supports_large_text())
             .with_process_endpoint_preferences(&socket_path)
     });
     let mouse_capture = loaded_config.config.ui.mouse_capture;

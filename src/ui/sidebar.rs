@@ -112,6 +112,7 @@ pub(crate) fn resolved_token_spans(
     custom_style: Style,
     palette: &Palette,
     max_width: usize,
+    workspace_scale: u8,
 ) -> Vec<Span<'static>> {
     let fixed_widths = resolved
         .iter()
@@ -125,9 +126,20 @@ pub(crate) fn resolved_token_spans(
             _ => 0,
         })
         .collect::<Vec<_>>();
+    let big_workspace_index = (workspace_scale > 1)
+        .then(|| {
+            resolved
+                .iter()
+                .position(|token| matches!(token.kind, ResolvedTokenKind::Workspace(_)))
+        })
+        .flatten();
     let flexible_widths = resolved
         .iter()
-        .map(|token| match &token.kind {
+        .enumerate()
+        .map(|(index, token)| match &token.kind {
+            ResolvedTokenKind::Workspace(text) if big_workspace_index == Some(index) => {
+                usize::from(crate::protocol::render_ansi::large_text_block_width(text))
+            }
             ResolvedTokenKind::StateText(text)
             | ResolvedTokenKind::Machine(text)
             | ResolvedTokenKind::Workspace(text)
@@ -231,6 +243,24 @@ pub(crate) fn resolved_token_spans(
                 truncate_end(text, budgets[index]),
                 apply_token_style(state_text_style, token.style),
             )),
+            ResolvedTokenKind::Workspace(text) if big_workspace_index == Some(index) => {
+                let max_cells = u16::try_from(budgets[index]).unwrap_or(u16::MAX);
+                let truncated = crate::ui::truncate_large_text(text, max_cells);
+                let block =
+                    usize::from(crate::protocol::render_ansi::large_text_block_width(&truncated));
+                let base_style = apply_token_style(workspace_style, token.style);
+                let big_style = base_style
+                    .remove_modifier(Modifier::BOLD)
+                    .add_modifier(crate::protocol::large_text_modifier());
+                let text_width = display_width(&truncated);
+                spans.push(Span::styled(truncated, big_style));
+                if block > text_width {
+                    spans.push(Span::styled(
+                        " ".repeat(block - text_width),
+                        base_style.remove_modifier(Modifier::BOLD),
+                    ));
+                }
+            }
             ResolvedTokenKind::Workspace(text) => spans.push(Span::styled(
                 truncate_end(text, budgets[index]),
                 apply_token_style(workspace_style, token.style),

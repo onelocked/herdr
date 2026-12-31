@@ -29,10 +29,12 @@
 use std::cmp;
 use std::io::Write;
 
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::protocol::{
-    underline_style_from_modifier, CellData, CursorState, FrameData, PaneSurfacePatchRow,
+    is_large_text_modifier, underline_style_from_modifier, CellData, CursorState, FrameData,
+    PaneSurfacePatchRow,
 };
 
 const REVERSED_MODIFIER: u16 = 1 << 6;
@@ -746,8 +748,91 @@ fn repeat_ime_anchor_after_sync() -> bool {
     true
 }
 
+const LARGE_TEXT_S: u8 = 2;
+const LARGE_TEXT_N: u8 = 5;
+const LARGE_TEXT_D: u8 = 8;
+const LARGE_TEXT_MAX_W: u8 = 7;
+const LARGE_TEXT_MAX_CHUNK_WIDTH: usize = 11;
+const LARGE_TEXT_PREFERRED_CHUNK_WIDTH: usize = 8;
+
+fn large_text_w(width: usize) -> u8 {
+    let w = (usize::from(LARGE_TEXT_N) * width).div_ceil(usize::from(LARGE_TEXT_D));
+    w.clamp(1, usize::from(LARGE_TEXT_MAX_W)) as u8
+}
+
+fn large_text_chunks(text: &str) -> Vec<(&str, u8)> {
+    let mut items: Vec<(usize, usize)> = text
+        .grapheme_indices(true)
+        .map(|(index, grapheme)| (index, UnicodeWidthStr::width(grapheme)))
+        .collect();
+    if items.is_empty() {
+        return Vec::new();
+    }
+    items.push((text.len(), 0));
+    let grapheme_count = items.len() - 1;
+    let mut remaining: usize = items[..grapheme_count].iter().map(|&(_, width)| width).sum();
+    let mut index = 0usize;
+    let mut chunks = Vec::new();
+    while index < grapheme_count {
+        let target = if remaining > LARGE_TEXT_MAX_CHUNK_WIDTH {
+            LARGE_TEXT_PREFERRED_CHUNK_WIDTH
+        } else {
+            remaining.max(1)
+        };
+        let start = index;
+        let mut width = 0usize;
+        while index < grapheme_count {
+            let grapheme_width = items[index].1;
+            if width > 0
+                && (width + grapheme_width > target
+                    || width + grapheme_width > LARGE_TEXT_MAX_CHUNK_WIDTH)
+            {
+                break;
+            }
+            width += grapheme_width;
+            index += 1;
+            if width >= target {
+                break;
+            }
+        }
+        if index == start {
+            width = items[index].1;
+            index += 1;
+        }
+        let start_byte = items[start].0;
+        let end_byte = items[index].0;
+        chunks.push((&text[start_byte..end_byte], large_text_w(width)));
+        remaining = remaining.saturating_sub(width);
+    }
+    chunks
+}
+
+pub(crate) fn large_text_block_width(text: &str) -> u16 {
+    large_text_chunks(text)
+        .iter()
+        .map(|(_, w)| u16::from(*w) * u16::from(LARGE_TEXT_S))
+        .sum()
+}
+
+fn write_large_text(writer: &mut impl Write, text: &str) {
+    for (chunk, w) in large_text_chunks(text) {
+        let safe: String = chunk.chars().filter(|ch| !ch.is_control()).collect();
+        if safe.is_empty() {
+            continue;
+        }
+        let _ = write!(
+            writer,
+            "\x1b]66;s={}:n={}:d={}:v=2:w={};{}\x07",
+            LARGE_TEXT_S, LARGE_TEXT_N, LARGE_TEXT_D, w, safe
+        );
+    }
+}
+
 /// Writes all cells in the frame (full redraw).
 fn cell_width(cell: &CellData) -> usize {
+    if !cell.skip && is_large_text_modifier(cell.modifier) {
+        return usize::from(large_text_block_width(&cell.symbol)).max(1);
+    }
     if is_halfwidth_katakana_voiced_grapheme(&cell.symbol) {
         return 2;
     }
@@ -984,7 +1069,11 @@ fn write_cell(
     }
 
     write_hyperlink_if_changed(writer, active_hyperlink, cell_hyperlink_uri(frame, cell));
-    let _ = writer.write_all(cell.symbol.as_bytes());
+    if is_large_text_modifier(cell.modifier) {
+        write_large_text(writer, &cell.symbol);
+    } else {
+        let _ = writer.write_all(cell.symbol.as_bytes());
+    }
 }
 
 /// Writes only the cells that changed between the previous and current frame.
@@ -1168,6 +1257,51 @@ mod tests {
     #[test]
     fn build_sgr_resets_previous_modifiers_when_cell_is_plain() {
         assert_eq!(build_sgr(0x00_00_00_00, 0x00_00_00_00, 0), "\x1b[0;39;49m");
+    }
+
+    #[test]
+    fn large_text_widths_use_kitty_chunks_that_fit_osc66() {
+        assert_eq!(large_text_block_width(""), 0);
+        assert_eq!(large_text_block_width("NixOS"), 8);
+        assert_eq!(large_text_block_width("client-shell"), 16);
+        assert_eq!(large_text_block_width("cinamoroll-shell"), 20);
+        let chunks = large_text_chunks("cinamoroll-shell");
+        assert_eq!(chunks.len(), 2);
+        assert!(chunks.iter().all(|(_, w)| *w <= 7));
+    }
+
+    #[test]
+    fn large_text_full_redraw_emits_osc66_and_skips_block_cells() {
+        let modifier = crate::protocol::modifier_to_u16(crate::protocol::large_text_modifier());
+        let mut cells = Vec::new();
+        for row in 0..2 {
+            for col in 0..10 {
+                let cell = if row == 0 && col == 8 {
+                    make_cell("Z", 0, 0, 0)
+                } else if row == 1 && col == 8 {
+                    make_cell("Y", 0, 0, 0)
+                } else if col < 8 {
+                    if row == 0 && col == 0 {
+                        make_cell("NixOS", 0, 0, modifier)
+                    } else {
+                        make_skip_cell(" ", 0, 0, modifier)
+                    }
+                } else {
+                    make_cell(" ", 0, 0, 0)
+                };
+                cells.push(cell);
+            }
+        }
+        let frame = make_frame(10, 2, cells);
+        let mut output = Vec::new();
+        write_all_cells(&mut output, &frame);
+        let text = String::from_utf8(output).unwrap();
+        assert!(
+            text.contains("\x1b]66;s=2:n=5:d=8:v=2:w=4;NixOS\x07"),
+            "{text:?}"
+        );
+        assert_eq!(text.matches("NixOS").count(), 1, "{text:?}");
+        assert!(text.contains('Z') && text.contains('Y'), "{text:?}");
     }
 
     #[test]

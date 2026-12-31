@@ -1000,6 +1000,56 @@ fn navigator_bolds_spaces_and_keeps_worktrees_regular() {
 }
 
 #[test]
+fn navigator_renders_spaces_large_when_kitty_supports_it() {
+    let mut projected = snapshot();
+    projected.workspaces[0].worktree = Some(ClientShellWorktree {
+        key: "repo".into(),
+        label: "repo".into(),
+        is_linked_worktree: false,
+    });
+    projected.workspaces.push(ClientShellWorkspace {
+        workspace_id: "ws_2".into(),
+        active_tab_id: "tab_ws2".into(),
+        new_workspace_cwd: "/repo/feature".into(),
+        number: 2,
+        label: "repo-feature".into(),
+        custom_label: false,
+        branch: Some("worktree/feature".into()),
+        git_ahead_behind: None,
+        tokens: Vec::new(),
+        worktree: Some(ClientShellWorktree {
+            key: "repo".into(),
+            label: "repo".into(),
+            is_linked_worktree: true,
+        }),
+        focused: false,
+        agent_status: AgentStatus::Idle,
+    });
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.config.large_text = true;
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    state.open_navigator_overlay();
+    let frame = state.compose(106, 30).expect("navigator");
+    let popup = navigator_popup_rect(&frame);
+    let space = cell_symbol_position(&frame, popup, "client-shell");
+    let width = usize::from(frame.width);
+    let space_index = usize::from(space.1) * width + usize::from(space.0);
+    assert_eq!(frame.cells[space_index].symbol, "client-shell");
+    assert!(crate::protocol::is_large_text_modifier(
+        frame.cells[space_index].modifier
+    ));
+    assert!(frame.cells[space_index + width].skip);
+    let worktree = cell_symbol_position(&frame, popup, "repo-feature");
+    let worktree_index = usize::from(worktree.1) * width + usize::from(worktree.0);
+    assert!(!frame.cells[worktree_index].skip);
+    assert!(!crate::protocol::is_large_text_modifier(
+        frame.cells[worktree_index].modifier
+    ));
+    assert!(worktree.1 >= space.1 + 2);
+}
+
+#[test]
 fn navigator_shows_only_agent_panes_in_workspace_sections() {
     let mut snapshot = snapshot();
     snapshot.focused_pane_id = None;
