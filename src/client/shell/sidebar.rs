@@ -752,7 +752,7 @@ pub(in crate::client::shell) fn render_workspace_rows(
             } else {
                 palette.subtext0
             })
-            .add_modifier(if highlighted {
+            .add_modifier(if highlighted || !entry.indented {
                 Modifier::BOLD
             } else {
                 Modifier::empty()

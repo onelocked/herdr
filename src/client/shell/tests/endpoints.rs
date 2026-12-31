@@ -2534,23 +2534,25 @@ fn navigator_uses_machine_parents_only_for_federated_clients() {
     assert_eq!(rows.iter().filter(|row| row.current).count(), 1);
 
     let frame = state.compose(106, 30).expect("federated navigator");
-    for (rect, target) in &state.hits.navigator_rows {
-        let expected = match target {
+    let body_rows = navigator_body_rows(&frame);
+    assert_eq!(body_rows.len(), rows.len());
+    for (row, line) in rows.iter().zip(&body_rows) {
+        let expected = match row.target {
             ClientNavigatorTarget::Machine { .. } => " ",
             ClientNavigatorTarget::Workspace { .. } => "   ",
             ClientNavigatorTarget::Pane { .. } => "   └─ ",
         };
-        let prefix = frame.cells[rect.y as usize * frame.width as usize + rect.x as usize..]
-            .iter()
-            .take(expected.chars().count())
-            .map(|cell| cell.symbol.as_str())
-            .collect::<String>();
-        assert_eq!(prefix, expected, "{target:?}");
+        assert!(
+            line.starts_with(expected),
+            "{line:?} should start with {expected:?}"
+        );
     }
 
     let mut local = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     let mut local_snapshot = snapshot();
-    local_snapshot.agents.push(agent_for("pane_1", "ws_1", "tab_1"));
+    local_snapshot
+        .agents
+        .push(agent_for("pane_1", "ws_1", "tab_1"));
     local.set_snapshot(Box::new(local_snapshot));
     local.set_pane_surface(surface());
     let frame = local.compose(100, 28).expect("local-only sidebar");
@@ -2686,7 +2688,10 @@ fn navigator_nests_linked_worktree_workspaces_under_repo_parent() {
         .iter()
         .map(|row| row.label.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(labels, vec!["tuishell", "optimise-galaxy", "optimise-galaxy"]);
+    assert_eq!(
+        labels,
+        vec!["tuishell", "optimise-galaxy", "optimise-galaxy"]
+    );
 }
 
 #[test]

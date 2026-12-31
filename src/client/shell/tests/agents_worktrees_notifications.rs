@@ -133,6 +133,11 @@ fn grouped_worktrees_render_parent_branch_and_indented_child() {
     assert!(text.contains("main"));
     assert!(text.contains("└─"));
     assert!(text.contains("feature"));
+    let buffer = frame.to_ratatui_buffer().expect("buffer");
+    let parent_pos = cell_symbol_position(&frame, state.hits.workspaces[0].rect, "client-shell");
+    assert!(buffer[parent_pos].modifier.contains(Modifier::BOLD));
+    let child_pos = cell_symbol_position(&frame, state.hits.workspaces[1].rect, "feature");
+    assert!(!buffer[child_pos].modifier.contains(Modifier::BOLD));
 
     let mut replacement = (**state.snapshot.as_ref().expect("snapshot")).clone();
     replacement.revision = 2;
@@ -153,6 +158,11 @@ fn grouped_worktrees_render_parent_branch_and_indented_child() {
         collapsed.cells[status_cell].fg,
         crate::protocol::color_to_u32(state.config.palette.red)
     );
+    let collapsed_buffer = collapsed.to_ratatui_buffer().expect("buffer");
+    let parent_pos = cell_symbol_position(&collapsed, parent, "client-shell");
+    assert!(collapsed_buffer[parent_pos]
+        .modifier
+        .contains(Modifier::BOLD));
 
     let mut next = ClientShellInput::default();
     state.record_binding(

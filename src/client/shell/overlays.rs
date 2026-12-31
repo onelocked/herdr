@@ -10,11 +10,6 @@ pub(crate) struct OverlayRender {
     pub(crate) primary: Rect,
     pub(crate) clear: Rect,
     pub(crate) cancel: Rect,
-    pub(crate) navigator_popup: Rect,
-    pub(crate) navigator_search: Rect,
-    pub(crate) navigator_rows: Vec<(Rect, ClientNavigatorTarget)>,
-    pub(crate) navigator_scrollbar: Rect,
-    pub(crate) navigator_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(crate) worktree_search: Rect,
     pub(crate) worktree_rows: Vec<(Rect, usize)>,
     pub(crate) help_popup: Rect,
@@ -685,9 +680,6 @@ fn render_rename_overlay(
         primary: *save,
         clear: *clear,
         cancel: *cancel,
-        navigator_popup: Rect::default(),
-        navigator_search: Rect::default(),
-        navigator_rows: Vec::new(),
         worktree_search: Rect::default(),
         worktree_rows: Vec::new(),
         cursor,
@@ -748,11 +740,7 @@ fn render_navigator_overlay(
         .count();
     let count = format!(
         "{agent_count} {}",
-        if agent_count == 1 {
-            "agent"
-        } else {
-            "agents"
-        }
+        if agent_count == 1 { "agent" } else { "agents" }
     );
     put_text(
         b,
@@ -831,7 +819,6 @@ fn render_navigator_overlay(
     let scrollbar =
         (max > 0 && body.width > 1).then_some(Rect::new(body.right() - 1, body.y, 1, body.height));
     let row_width = body.width.saturating_sub(u16::from(scrollbar.is_some()));
-    let mut row_hits = Vec::new();
     if rows.is_empty() {
         put_text(
             b,
@@ -861,8 +848,7 @@ fn render_navigator_overlay(
     for (ix, row) in rows.iter().enumerate() {
         let depth = usize::from(row.depth);
         if depth >= 2 {
-            linked_ancestor[ix] =
-                last_at_depth[depth - 1].filter(|&a| rows[a].linked);
+            linked_ancestor[ix] = last_at_depth[depth - 1].filter(|&a| rows[a].linked);
         }
         last_at_depth[depth] = Some(ix);
     }
@@ -876,7 +862,6 @@ fn render_navigator_overlay(
         }
         let rect = Rect::new(body.x, cursor_y, row_width, 1);
         cursor_y += 1;
-        row_hits.push((rect, r.target.clone()));
         let st = if r.stale {
             Style::default()
                 .fg(p.overlay0)
@@ -918,7 +903,8 @@ fn render_navigator_overlay(
         let status = r.status.map(status_dot).unwrap_or_default();
         let status_separator = if status.is_empty() { "" } else { " " };
         let label = format!("{indent}{current}{status}{status_separator}{}", r.label);
-        let st = if r.status.is_none() {
+        // Spaces/workspaces stand out in bold; nested worktrees stay regular.
+        let st = if r.status.is_none() && !r.linked {
             st.add_modifier(Modifier::BOLD)
         } else {
             st
@@ -1092,11 +1078,6 @@ fn render_navigator_overlay(
         primary: Rect::default(),
         clear: Rect::default(),
         cancel: Rect::default(),
-        navigator_popup: q,
-        navigator_search: Rect::new(i.x, i.y, i.width, 1),
-        navigator_rows: row_hits,
-        navigator_scrollbar: scrollbar.unwrap_or_default(),
-        navigator_scroll_metrics: Some(metrics),
         worktree_search: Rect::default(),
         worktree_rows: Vec::new(),
         cursor,
@@ -1360,9 +1341,6 @@ fn render_confirm_close_overlay(
         primary: *ok,
         clear: Rect::default(),
         cancel: *cancel,
-        navigator_popup: Rect::default(),
-        navigator_search: Rect::default(),
-        navigator_rows: Vec::new(),
         worktree_search: Rect::default(),
         worktree_rows: Vec::new(),
         cursor: None,
