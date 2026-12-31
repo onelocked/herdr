@@ -729,6 +729,7 @@ async fn client_shell_attach_seeds_workspace() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             client_id: 6,
             surface_cols: 80,
             surface_rows: 23,
@@ -772,6 +773,7 @@ async fn completion_guard_endpoint_pairs_runtime_completions_with_snapshots() {
         surface_reuse: false,
         surface_delta: false,
         surface_scroll: false,
+        client_close_pane: false,
         writer,
     });
     let (_, initial) = client_shell_projection(&control_rx);
@@ -821,6 +823,7 @@ async fn client_shell_endpoint_request_uses_the_selected_connection() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             client_id,
             surface_cols: 80,
             surface_rows: 23,
@@ -940,6 +943,7 @@ async fn client_shell_pairs_agent_view_set_replacement_and_clear_with_snapshots(
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             client_id: 77,
             surface_cols: 80,
             surface_rows: 23,
@@ -1043,6 +1047,7 @@ async fn client_shell_receives_metadata_then_shell_free_pane_surface() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             client_id: 7,
             surface_cols: 80,
             surface_rows: 23,
@@ -1211,6 +1216,7 @@ fn connect_test_shell(
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             client_id,
             surface_cols,
             surface_rows,
@@ -1816,6 +1822,7 @@ async fn client_shell_config_diagnostics_follow_keybinding_ownership() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             client_id: 13,
             surface_cols: 80,
             surface_rows: 23,
@@ -1841,6 +1848,7 @@ async fn client_shell_config_diagnostics_follow_keybinding_ownership() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             client_id: 14,
             surface_cols: 80,
             surface_rows: 23,
@@ -2761,6 +2769,7 @@ async fn public_api_focus_replaces_every_client_shell_projection() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             client_id: 9,
             surface_cols: 80,
             surface_rows: 23,
@@ -3008,6 +3017,7 @@ async fn client_shell_streams_and_targets_popup_terminal_content() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             client_id: 12,
             surface_cols: 80,
             surface_rows: 23,
@@ -6555,6 +6565,7 @@ async fn client_shell_requests_host_pixels_for_an_unfocused_pixel_pane() {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             client_id: 7,
             surface_cols: 80,
             surface_rows: 23,
@@ -8427,4 +8438,45 @@ fn no_handle_internal_event_bypass_in_module() {
              handle_internal_event_with_forwarding (bypass risk):\n  {}",
         bypass_lines.join("\n  ")
     );
+}
+
+#[test]
+fn client_close_pane_api_requires_client_support() {
+    let mut server = test_headless_server();
+    let (writer, control_rx, _render_rx) = test_client_writer();
+    server.clients.insert(
+        1,
+        ClientConnection::new(
+            (80, 24),
+            crate::kitty_graphics::HostCellSize::default(),
+            1,
+            RenderEncoding::SemanticFrame,
+            Some(writer),
+        ),
+    );
+    server.foreground_client_id = Some(1);
+
+    let unsupported: api::schema::ErrorResponse =
+        serde_json::from_str(&server.handle_client_close_pane_api("unsupported".into())).unwrap();
+    assert_eq!(unsupported.error.code, "client_unsupported");
+    assert_eq!(
+        unsupported.error.message,
+        "focused Herdr client does not support closing panes; update the client"
+    );
+    assert!(control_rx.try_recv().is_err());
+
+    server.clients.get_mut(&1).unwrap().client_close_pane = true;
+    let supported: api::schema::SuccessResponse =
+        serde_json::from_str(&server.handle_client_close_pane_api("supported".into())).unwrap();
+    assert_eq!(supported.result, api::schema::ResponseResult::Ok {});
+    let message = read_server_message(
+        control_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("close pane control"),
+    );
+    assert!(matches!(
+        message,
+        crate::protocol::ServerMessage::EndpointControl { kind, .. }
+            if kind == crate::protocol::endpoint::CLIENT_CLOSE_PANE_KIND
+    ));
 }

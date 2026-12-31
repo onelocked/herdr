@@ -2092,6 +2092,11 @@ async fn run_client_loop(
                     }
                     ServerMessage::EndpointControl { kind, data } => {
                         if kind == crate::protocol::endpoint::CLIENT_CLOSE_PANE_KIND {
+                            if !endpoint_active
+                                || (state.presentation_frozen && activation_message)
+                            {
+                                continue;
+                            }
                             let (cols, rows) = state.reported_size;
                             let action = state.shell.as_mut().map(|shell| {
                                 let mut outcome = shell::ClientShellInput::default();

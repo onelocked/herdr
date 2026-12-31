@@ -556,6 +556,7 @@ pub(crate) enum ServerEvent {
         surface_reuse: bool,
         surface_delta: bool,
         surface_scroll: bool,
+        client_close_pane: bool,
         writer: ClientWriter,
     },
     /// A client sent an input message.
@@ -924,6 +925,7 @@ pub(crate) fn handle_client_handshake(
                     hello.surface_reuse,
                     hello.surface_delta,
                     hello.surface_scroll,
+                    hello.client_close_pane,
                 )),
             )
         }
@@ -1025,6 +1027,7 @@ pub(crate) fn handle_client_handshake(
         surface_reuse,
         surface_delta,
         surface_scroll,
+        client_close_pane,
     )) = shell_options
     {
         ServerEvent::ClientShellConnected {
@@ -1041,6 +1044,7 @@ pub(crate) fn handle_client_handshake(
             surface_reuse,
             surface_delta,
             surface_scroll,
+            client_close_pane,
             writer,
         }
     } else {
@@ -1622,6 +1626,7 @@ mod tests {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: true,
             snapshot_codecs: vec![crate::protocol::endpoint::SNAPSHOT_CODEC_V1.into()],
             surface_codecs: vec![crate::protocol::endpoint::SURFACE_CODEC_V1.into()],
             input_codecs: vec![crate::protocol::endpoint::INPUT_CODEC_V1.into()],
@@ -2358,11 +2363,13 @@ mod tests {
                 surface_reuse,
                 surface_delta,
                 surface_scroll,
+                client_close_pane,
                 writer,
             } => {
                 assert!(!surface_reuse);
                 assert!(!surface_delta);
                 assert!(!surface_scroll);
+                assert!(client_close_pane);
                 assert_eq!(client_id, 43);
                 assert_eq!((surface_cols, surface_rows), (80, 29));
                 assert_eq!((cell_width_px, cell_height_px), (8, 16));

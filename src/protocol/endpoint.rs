@@ -65,6 +65,9 @@ pub struct EndpointClientHello {
     /// Accept the optional scroll-aware patch encoding on this connection.
     #[serde(default)]
     pub surface_scroll: bool,
+    /// Accept the optional client.close-pane endpoint control.
+    #[serde(default)]
+    pub client_close_pane: bool,
     #[serde(default)]
     pub snapshot_codecs: Vec<String>,
     #[serde(default)]
@@ -216,6 +219,7 @@ mod tests {
             surface_reuse: false,
             surface_delta: false,
             surface_scroll: false,
+            client_close_pane: false,
             snapshot_codecs: vec![SNAPSHOT_CODEC_V1.into()],
             surface_codecs: vec![SURFACE_CODEC_V1.into()],
             input_codecs: vec![INPUT_CODEC_V1.into()],
@@ -267,6 +271,7 @@ mod tests {
         )))
         .unwrap();
         assert!(hello.supports_required_codecs());
+        assert!(!hello.client_close_pane);
 
         let welcome: EndpointServerWelcome = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -365,11 +370,23 @@ mod tests {
         value.as_object_mut().unwrap().remove("surface_reuse");
         value.as_object_mut().unwrap().remove("surface_delta");
         value.as_object_mut().unwrap().remove("surface_scroll");
+        value.as_object_mut().unwrap().remove("client_close_pane");
         let decoded: EndpointClientHello = serde_json::from_value(value).unwrap();
         assert!(decoded.surface_active);
         assert!(!decoded.surface_reuse);
         assert!(!decoded.surface_delta);
         assert!(!decoded.surface_scroll);
+        assert!(!decoded.client_close_pane);
+    }
+
+    #[test]
+    fn hello_round_trips_client_close_pane_support() {
+        let mut hello = hello();
+        hello.client_close_pane = true;
+        let encoded = serde_json::to_string(&hello).unwrap();
+        let decoded: EndpointClientHello = serde_json::from_str(&encoded).unwrap();
+        assert!(decoded.client_close_pane);
+        assert_eq!(decoded, hello);
     }
 
     #[test]

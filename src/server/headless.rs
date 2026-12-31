@@ -1558,32 +1558,45 @@ impl HeadlessServer {
     fn handle_client_close_pane_api(&mut self, id: String) -> String {
         use api::schema::{ErrorBody, ErrorResponse, ResponseResult, SuccessResponse};
 
-        let error = || {
+        let error = |code: &str, message: &str| {
             serde_json::to_string(&ErrorResponse {
                 id: id.clone(),
                 error: ErrorBody {
-                    code: "no_foreground_client".into(),
-                    message: "no focused Herdr client".into(),
+                    code: code.into(),
+                    message: message.into(),
                 },
             })
             .unwrap_or_else(|_| "{}".to_string())
         };
         let Some(client_id) = self.foreground_client_id else {
-            return error();
+            return error("no_foreground_client", "no focused Herdr client");
         };
-        let available = self.clients.get(&client_id).is_some_and(|client| {
-            client.is_active_shell_client() && client.writer.is_some()
-        });
-        if !available
-            || !self.send_to_client(
-                client_id,
-                ServerMessage::EndpointControl {
-                    kind: crate::protocol::endpoint::CLIENT_CLOSE_PANE_KIND.into(),
-                    data: String::new(),
-                },
-            )
-        {
-            return error();
+        let (available, supports_close_pane) = self
+            .clients
+            .get(&client_id)
+            .map_or((false, false), |client| {
+                (
+                    client.is_active_shell_client() && client.writer.is_some(),
+                    client.client_close_pane,
+                )
+            });
+        if !available {
+            return error("no_foreground_client", "no focused Herdr client");
+        }
+        if !supports_close_pane {
+            return error(
+                "client_unsupported",
+                "focused Herdr client does not support closing panes; update the client",
+            );
+        }
+        if !self.send_to_client(
+            client_id,
+            ServerMessage::EndpointControl {
+                kind: crate::protocol::endpoint::CLIENT_CLOSE_PANE_KIND.into(),
+                data: String::new(),
+            },
+        ) {
+            return error("no_foreground_client", "no focused Herdr client");
         }
         serde_json::to_string(&SuccessResponse {
             id,
@@ -1947,6 +1960,7 @@ impl HeadlessServer {
                 surface_reuse,
                 surface_delta,
                 surface_scroll,
+                client_close_pane,
                 writer,
             } => {
                 if self.handoff_in_progress {
@@ -1990,6 +2004,7 @@ impl HeadlessServer {
                 connection.pixel_mouse = pixel_mouse && observed.is_known();
                 connection.direct_graphics = direct_graphics;
                 connection.shell_uses_endpoint_keybindings = endpoint_keybindings;
+                connection.client_close_pane = client_close_pane;
                 connection.shell_mouse_capture = mouse_capture;
                 connection.shell_surface_active = surface_active;
                 connection.render_state.enable_surface_reuse(surface_reuse);

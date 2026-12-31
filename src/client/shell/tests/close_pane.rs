@@ -291,3 +291,37 @@ fn ordinary_pane_close_stays_immediate_with_another_pane() {
         assert!(state.overlay.is_none());
     }
 }
+
+#[test]
+fn close_pane_action_is_ignored_while_popup_or_overlay_owns_focus() {
+    for (popup_pending, popup_terminal_id) in [
+        (true, None),
+        (false, Some("popup-test".to_string())),
+        (false, None),
+    ] {
+        let mut state = close_state(true, 1);
+        state.popup_pending = popup_pending;
+        state.popup_terminal_id = popup_terminal_id.clone();
+        if popup_pending || popup_terminal_id.is_some() {
+            let mut outcome = ClientShellInput::default();
+            state.request_close_pane_action(&mut outcome);
+            assert_no_close(&outcome);
+            assert!(state.overlay.is_none());
+            continue;
+        }
+
+        assert_no_close(&request_close(&mut state, false));
+        assert!(matches!(
+            state.overlay,
+            Some(ClientShellOverlay::ConfirmClose(_))
+        ));
+        let mut outcome = ClientShellInput::default();
+        state.request_close_pane_action(&mut outcome);
+        assert_no_close(&outcome);
+        assert!(!outcome.repaint);
+        assert!(matches!(
+            state.overlay,
+            Some(ClientShellOverlay::ConfirmClose(_))
+        ));
+    }
+}
