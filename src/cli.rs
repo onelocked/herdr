@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::api::client::{ApiClient, ApiClientError};
-use crate::api::schema::{Method, Request};
+use crate::api::schema::{EmptyParams, Method, Request};
 
 macro_rules! print {
     ($($arg:tt)*) => {{
@@ -130,6 +130,14 @@ pub fn maybe_run(args: &[String]) -> std::io::Result<CommandOutcome> {
         "notification" => notification::run_notification_command(&args[2..])?,
         "agent" => agent::run_agent_command(&args[2..])?,
         "terminal" => run_terminal_command(&args[2..])?,
+        "client" if args.get(2).map(String::as_str) == Some("close-pane") => {
+            if args.len() == 3 {
+                send_ok_request(Method::ClientClosePane(EmptyParams::default()))?
+            } else {
+                eprintln!("usage: herdr client close-pane");
+                2
+            }
+        }
         "pane" => pane::run_pane_command(&args[2..])?,
         "plugin" => plugin::run_plugin_command(&args[2..])?,
         "integration" => integration::run_integration_command(&args[2..])?,

@@ -1,6 +1,16 @@
 use super::*;
 
 impl ClientShellState {
+    pub(crate) fn request_close_pane_action(&mut self, outcome: &mut ClientShellInput) {
+        if self.overlay.is_some() {
+            return;
+        }
+        self.record_binding(
+            crate::input::KeybindMatch::Action(crate::input::KeybindAction::ClosePane),
+            outcome,
+        );
+    }
+
     pub(super) fn record_binding(
         &mut self,
         binding: crate::input::KeybindMatch,

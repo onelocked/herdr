@@ -2091,6 +2091,33 @@ async fn run_client_loop(
                         }
                     }
                     ServerMessage::EndpointControl { kind, data } => {
+                        if kind == crate::protocol::endpoint::CLIENT_CLOSE_PANE_KIND {
+                            let (cols, rows) = state.reported_size;
+                            let action = state.shell.as_mut().map(|shell| {
+                                let mut outcome = shell::ClientShellInput::default();
+                                shell.request_close_pane_action(&mut outcome);
+                                let frame = outcome
+                                    .repaint
+                                    .then(|| shell.compose(cols, rows))
+                                    .flatten();
+                                (outcome, frame)
+                            });
+                            if let Some((outcome, frame)) = action {
+                                if finish_client_shell_input(
+                                    &mut state,
+                                    outcome,
+                                    frame,
+                                    &mut write_stream,
+                                    &mut pending_activation,
+                                    &mut endpoint_commands,
+                                    &mut prefix_input_source,
+                                    &mut scheduled_activation,
+                                )? {
+                                    return Ok(());
+                                }
+                            }
+                            continue;
+                        }
                         if kind == crate::protocol::endpoint::PRESENTATION_EFFECTS_READY_KIND {
                             let progress = pending_activation.as_mut().map(|activation| {
                                 activation.receive_presentation_effects_ready(

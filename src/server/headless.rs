@@ -1555,6 +1555,43 @@ impl HeadlessServer {
         .unwrap_or_else(|_| "{}".to_string())
     }
 
+    fn handle_client_close_pane_api(&mut self, id: String) -> String {
+        use api::schema::{ErrorBody, ErrorResponse, ResponseResult, SuccessResponse};
+
+        let error = || {
+            serde_json::to_string(&ErrorResponse {
+                id: id.clone(),
+                error: ErrorBody {
+                    code: "no_foreground_client".into(),
+                    message: "no focused Herdr client".into(),
+                },
+            })
+            .unwrap_or_else(|_| "{}".to_string())
+        };
+        let Some(client_id) = self.foreground_client_id else {
+            return error();
+        };
+        let available = self.clients.get(&client_id).is_some_and(|client| {
+            client.is_active_shell_client() && client.writer.is_some()
+        });
+        if !available
+            || !self.send_to_client(
+                client_id,
+                ServerMessage::EndpointControl {
+                    kind: crate::protocol::endpoint::CLIENT_CLOSE_PANE_KIND.into(),
+                    data: String::new(),
+                },
+            )
+        {
+            return error();
+        }
+        serde_json::to_string(&SuccessResponse {
+            id,
+            result: ResponseResult::Ok {},
+        })
+        .unwrap_or_else(|_| "{}".to_string())
+    }
+
     fn drain_client_config_reload_request(&mut self) {
         if !self.app.state.request_client_config_reload {
             return;
@@ -2971,6 +3008,11 @@ impl HeadlessServer {
             }
             api::schema::Method::ClientWindowTitleClear(_) => {
                 let response = self.handle_client_window_title_api(msg.request.id.clone(), None);
+                let _ = msg.respond_to.send(response);
+                return true;
+            }
+            api::schema::Method::ClientClosePane(_) => {
+                let response = self.handle_client_close_pane_api(msg.request.id.clone());
                 let _ = msg.respond_to.send(response);
                 return true;
             }

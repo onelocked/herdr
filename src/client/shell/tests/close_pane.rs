@@ -125,6 +125,7 @@ fn last_pane_close_confirmation_can_be_cancelled() {
         };
         assert_no_close(&cancelled);
         assert!(state.overlay.is_none());
+        assert_eq!(state.mode, ClientShellMode::Terminal);
     }
 }
 
