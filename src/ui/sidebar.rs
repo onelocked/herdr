@@ -248,17 +248,14 @@ pub(crate) fn resolved_token_spans(
                 let truncated = crate::ui::truncate_large_text(text, max_cells);
                 let block =
                     usize::from(crate::protocol::render_ansi::large_text_block_width(&truncated));
-                let base_style = apply_token_style(workspace_style, token.style);
-                let big_style = base_style
-                    .remove_modifier(Modifier::BOLD)
-                    .add_modifier(crate::protocol::large_text_modifier());
+                let mut base_style = apply_token_style(workspace_style, token.style);
+                base_style = base_style.remove_modifier(Modifier::BOLD);
+                base_style.sub_modifier = Modifier::empty();
+                let big_style = base_style.add_modifier(crate::protocol::large_text_modifier());
                 let text_width = display_width(&truncated);
                 spans.push(Span::styled(truncated, big_style));
                 if block > text_width {
-                    spans.push(Span::styled(
-                        " ".repeat(block - text_width),
-                        base_style.remove_modifier(Modifier::BOLD),
-                    ));
+                    spans.push(Span::styled(" ".repeat(block - text_width), base_style));
                 }
             }
             ResolvedTokenKind::Workspace(text) => spans.push(Span::styled(

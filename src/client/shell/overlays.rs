@@ -923,11 +923,15 @@ fn render_navigator_overlay(
         let label = format!("{indent}{current}{status}{status_separator}{}", r.label);
         // Spaces/workspaces stand out in bold when large text is unavailable;
         // nested worktrees stay regular.
-        let st = if !is_big && r.status.is_none() && !r.linked {
+        let mut st = if !is_big && r.status.is_none() && !r.linked {
             st.add_modifier(Modifier::BOLD)
         } else {
             st
         };
+        if is_big {
+            st = st.remove_modifier(Modifier::BOLD);
+            st.sub_modifier = Modifier::empty();
+        }
         b.set_style(rect, st);
         let columns = if r.status.is_some() {
             if rect.width >= 64 {
@@ -951,7 +955,7 @@ fn render_navigator_overlay(
                 .right()
                 .saturating_sub(meta_width)
                 .saturating_sub(start_x);
-            let big_style = st.remove_modifier(Modifier::BOLD);
+            let big_style = st;
             if crate::ui::put_large_text(b, start_x, rect.y, max_cells, &r.label, big_style) == 0 {
                 put_text(b, rect.x, rect.y, rect.width, &label, st);
             }

@@ -1030,16 +1030,27 @@ fn navigator_renders_spaces_large_when_kitty_supports_it() {
     state.set_snapshot(Box::new(projected));
     state.set_pane_surface(surface());
     state.open_navigator_overlay();
-    let frame = state.compose(106, 30).expect("navigator");
+    let frame = state.compose(180, 40).expect("navigator");
+    let width = usize::from(frame.width);
     let popup = navigator_popup_rect(&frame);
     let space = cell_symbol_position(&frame, popup, "client-shell");
-    let width = usize::from(frame.width);
     let space_index = usize::from(space.1) * width + usize::from(space.0);
     assert_eq!(frame.cells[space_index].symbol, "client-shell");
     assert!(crate::protocol::is_large_text_modifier(
         frame.cells[space_index].modifier
     ));
     assert!(frame.cells[space_index + width].skip);
+    let bold_and_italic = crate::protocol::modifier_to_u16(Modifier::BOLD | Modifier::ITALIC);
+    assert_eq!(frame.cells[space_index].modifier & bold_and_italic, 0);
+    let sidebar = Rect::new(0, 0, 26, 40);
+    let sidebar_space = cell_symbol_position(&frame, sidebar, "client-shell");
+    let sidebar_index =
+        usize::from(sidebar_space.1) * width + usize::from(sidebar_space.0);
+    assert_eq!(frame.cells[sidebar_index].symbol, "client-shell");
+    assert!(crate::protocol::is_large_text_modifier(
+        frame.cells[sidebar_index].modifier
+    ));
+    assert!(frame.cells[sidebar_index + width].skip);
     let worktree = cell_symbol_position(&frame, popup, "repo-feature");
     let worktree_index = usize::from(worktree.1) * width + usize::from(worktree.0);
     assert!(!frame.cells[worktree_index].skip);
